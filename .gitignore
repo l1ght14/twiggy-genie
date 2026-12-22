@@ -1,5 +1,7 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
+.venv/
+node_modules/
 *.py[codz]
 *$py.class
 
@@ -151,6 +153,8 @@ activemq-data/
 
 # Environments
 .env
+backend/.env
+frontend/.env
 .envrc
 .venv
 env/
