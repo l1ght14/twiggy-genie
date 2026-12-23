@@ -1,0 +1,206 @@
+from contextlib import asynccontextmanager
+from typing import Optional, List
+from fastapi import FastAPI, Depends
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+import auth
+import commerce
+from db import init_db
+from mcp_server import mcp
+
+# Create the MCP Streamable HTTP ASGI application
+mcp_app = mcp.streamable_http_app(
+    streamable_http_path="/",
+    stateless_http=True,
+    json_response=True,
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="Twiggy Genie Commerce API", version="1.0.0", lifespan=lifespan)
+
+# Allow React / Vercel frontend
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Mount the MCP server endpoint at /mcp
+app.mount("/mcp", mcp_app)
+
+# ===================== SCHEMAS =====================
+
+class EvalTokenRequest(BaseModel):
+    diet: str
+    allergens: List[str] = []
+    city: str
+    budget: int = 500
+
+
+class SignupRequest(BaseModel):
+    email: str
+    password: str
+    name: str
+    city: str
+    address: str
+    diet: str
+    allergens: List[str] = []
+    budget: int = 500
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class AddToCartRequest(BaseModel):
+    dish_id: str
+    quantity: int = 1
+
+
+class PreviewOrderRequest(BaseModel):
+    high_value_confirmed: bool = False
+
+
+class PlaceOrderRequest(BaseModel):
+    confirmation_id: str
+    high_value_confirmed: bool = False
+
+
+# ===================== MANDATORY EVAL CONTRACT =====================
+
+@app.post("/api/eval/token")
+def create_eval_token(req: EvalTokenRequest):
+    """
+    REQUIRED CONTRACT:
+    POST /api/eval/token with JSON profile
+    {"diet": "veg"|"jain"|"eggetarian"|"nonveg", "allergens": [...], "city": "...", "budget": 500}
+    returns {"token": "..."} usable as MCP bearer token.
+    """
+    res = auth.create_eval_user(
+        diet=req.diet,
+        allergens=req.allergens,
+        city=req.city,
+        budget=req.budget,
+    )
+    return {"token": res["token"], "user_id": res["user_id"]}
+
+
+# ===================== AUTH & PROFILE =====================
+
+@app.post("/api/auth/signup")
+def signup(req: SignupRequest):
+    return auth.signup_user(
+        email=req.email,
+        password=req.password,
+        name=req.name,
+        city=req.city,
+        address=req.address,
+        diet=req.diet,
+        allergens=req.allergens,
+        budget=req.budget,
+    )
+
+
+@app.post("/api/auth/login")
+def login(req: LoginRequest):
+    return auth.login_user(email=req.email, password=req.password)
+
+
+@app.get("/api/auth/me")
+def get_me(user: dict = Depends(auth.require_user)):
+    user_safe = {k: v for k, v in user.items() if k != "password_hash"}
+    return user_safe
+
+
+# ===================== COMMERCE REST ENDPOINTS =====================
+
+@app.get("/api/restaurants")
+def get_restaurants(
+    query: Optional[str] = None,
+    cuisine: Optional[str] = None,
+    max_price_band: Optional[int] = None,
+    min_rating: Optional[float] = None,
+    max_eta: Optional[int] = None,
+    user: dict = Depends(auth.require_user),
+):
+    return commerce.search_restaurants(
+        user=user,
+        query=query,
+        cuisine=cuisine,
+        max_price_band=max_price_band,
+        min_rating=min_rating,
+        max_eta=max_eta,
+    )
+
+
+@app.get("/api/restaurants/{restaurant_id}/menu")
+def get_restaurant_menu(
+    restaurant_id: str,
+    veg_only: bool = False,
+    jain_only: bool = False,
+    max_spice: Optional[int] = None,
+    user: dict = Depends(auth.require_user),
+):
+    return commerce.get_menu(
+        user=user,
+        restaurant_id=restaurant_id,
+        veg_only=veg_only,
+        jain_only=jain_only,
+        max_spice=max_spice,
+    )
+
+
+@app.get("/api/cart")
+def view_cart(user: dict = Depends(auth.require_user)):
+    return commerce.view_cart(user)
+
+
+@app.post("/api/cart/add")
+def add_item_to_cart(req: AddToCartRequest, user: dict = Depends(auth.require_user)):
+    return commerce.add_to_cart(user=user, dish_id=req.dish_id, quantity=req.quantity)
+
+
+@app.delete("/api/cart")
+def clear_cart(user: dict = Depends(auth.require_user)):
+    return commerce.clear_cart(user)
+
+
+@app.post("/api/order/preview")
+def preview_order_endpoint(req: PreviewOrderRequest, user: dict = Depends(auth.require_user)):
+    return commerce.preview_order(user=user, high_value_confirmed=req.high_value_confirmed)
+
+
+@app.post("/api/order/place")
+def place_order_endpoint(req: PlaceOrderRequest, user: dict = Depends(auth.require_user)):
+    return commerce.place_order(
+        user=user,
+        confirmation_id=req.confirmation_id,
+        high_value_confirmed=req.high_value_confirmed,
+    )
+
+
+@app.get("/api/orders/{order_id}")
+def track_order_endpoint(order_id: str, user: dict = Depends(auth.require_user)):
+    return commerce.track_order(user=user, order_id=order_id)
+
+
+@app.post("/api/orders/{order_id}/cancel")
+def cancel_order_endpoint(order_id: str, user: dict = Depends(auth.require_user)):
+    return commerce.cancel_order(user=user, order_id=order_id)
+
+
+# ===================== HEALTH CHECK =====================
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
