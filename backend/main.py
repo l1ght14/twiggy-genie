@@ -7,6 +7,7 @@ import auth
 import commerce
 from db import init_db
 from mcp_server import mcp
+from agent import run_agent_turn
 
 # Create the MCP Streamable HTTP ASGI application
 mcp_app = mcp.streamable_http_app(
@@ -38,6 +39,14 @@ app.add_middleware(
 app.mount("/mcp", mcp_app)
 
 # ===================== SCHEMAS =====================
+
+class ChatMessage(BaseModel):
+    role: str  # "user" or "assistant"
+    content: str
+
+class ChatRequest(BaseModel):
+    message: str
+    history: List[ChatMessage] = []
 
 class EvalTokenRequest(BaseModel):
     diet: str
@@ -198,6 +207,14 @@ def track_order_endpoint(order_id: str, user: dict = Depends(auth.require_user))
 def cancel_order_endpoint(order_id: str, user: dict = Depends(auth.require_user)):
     return commerce.cancel_order(user=user, order_id=order_id)
 
+@app.post("/api/chat")
+def chat_endpoint(req: ChatRequest, user: dict = Depends(auth.require_user)):
+    history_dicts = [{"role": m.role, "content": m.content} for m in req.history]
+    return run_agent_turn(
+        user=user,
+        conversation_history=history_dicts,
+        user_message=req.message,
+    )
 
 # ===================== HEALTH CHECK =====================
 
