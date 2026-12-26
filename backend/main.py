@@ -6,7 +6,7 @@ from pydantic import BaseModel
 import auth
 import commerce
 from db import init_db
-from mcp_server import mcp
+from mcp_server import mcp, current_mcp_user
 from agent import run_agent_turn
 
 # Create the MCP Streamable HTTP ASGI application
@@ -36,7 +36,42 @@ app.add_middleware(
 )
 
 # Mount the MCP server endpoint at /mcp
-app.mount("/mcp", mcp_app)
+class MCPAuthWrapper:
+    """Enforces Authorization: Bearer <token> on all /mcp HTTP requests."""
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            headers = dict((k.decode().lower(), v.decode()) for k, v in scope.get("headers", []))
+            auth_header = headers.get("authorization")
+            try:
+                user = auth.get_user_from_bearer(auth_header)
+            except Exception:
+                body = b'{"error":"Unauthorized: valid Bearer token required"}'
+                await send({
+                    "type": "http.response.start",
+                    "status": 401,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode()),
+                    ],
+                })
+                await send({"type": "http.response.body", "body": body})
+                return
+
+            ctx_token = current_mcp_user.set(user)
+            try:
+                await self.asgi_app(scope, receive, send)
+            finally:
+                current_mcp_user.reset(ctx_token)
+            return
+
+        await self.asgi_app(scope, receive, send)
+
+
+# Mount the authenticated MCP server endpoint at /mcp
+app.mount("/mcp", MCPAuthWrapper(mcp_app))
 
 # ===================== SCHEMAS =====================
 

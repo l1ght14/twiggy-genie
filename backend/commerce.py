@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from db import get_conn
 from guardrails import (
     check_high_value_order,
+    normalize_allergens,
     sanitize_description,
     validate_add_to_cart,
 )
@@ -48,23 +49,32 @@ def search_restaurants(
     user_lat = float(user.get("lat", 12.9716))
     user_lng = float(user.get("lng", 77.5946))
 
-    sql = "SELECT * FROM restaurants WHERE LOWER(city) = LOWER(%s)"
+    sql = "SELECT * FROM restaurants r WHERE LOWER(r.city) = LOWER(%s)"
     params = [user_city]
 
     if cuisine:
-        sql += " AND LOWER(cuisine) = LOWER(%s)"
+        sql += " AND LOWER(r.cuisine) = LOWER(%s)"
         params.append(cuisine.strip())
     if max_price_band:
-        sql += " AND price_band <= %s"
+        sql += " AND r.price_band <= %s"
         params.append(max_price_band)
     if min_rating:
-        sql += " AND rating >= %s"
+        sql += " AND r.rating >= %s"
         params.append(min_rating)
     if query:
-        sql += " AND (name ILIKE %s OR cuisine ILIKE %s)"
-        params.extend([f"%{query}%", f"%{query}%"])
+        sql += """
+            AND (
+                r.name ILIKE %s
+                OR r.cuisine ILIKE %s
+                OR EXISTS (
+                    SELECT 1 FROM dishes d
+                    WHERE d.restaurant_id = r.id AND d.name ILIKE %s
+                )
+            )
+        """
+        params.extend([f"%{query}%", f"%{query}%", f"%{query}%"])
 
-    sql += " ORDER BY rating DESC"
+    sql += " ORDER BY r.is_open DESC, r.rating DESC"
 
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -74,7 +84,6 @@ def search_restaurants(
     results = []
     for r in restaurants:
         dist_km = calculate_distance_km(user_lat, user_lng, r["lat"], r["lng"])
-        # Estimate restaurant ETA with median 18 mins prep
         eta = calculate_eta_minutes(18, dist_km)
         if max_eta and eta > max_eta:
             continue
@@ -101,9 +110,10 @@ def get_menu(
     jain_only: bool = False,
     max_spice: Optional[int] = None,
 ) -> dict:
-    """Fetch restaurant details and filtered menu according to user constraints."""
+    """Fetch restaurant details and safe menu filtered by user diet, allergens, and spice."""
     user_lat = float(user.get("lat", 12.9716))
     user_lng = float(user.get("lng", 77.5946))
+    user_allergens = set(normalize_allergens(user.get("allergens", [])))
 
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -133,7 +143,14 @@ def get_menu(
     dist_km = calculate_distance_km(user_lat, user_lng, restaurant["lat"], restaurant["lng"])
 
     formatted_dishes = []
+    blocked_allergen_count = 0
+
     for d in dishes:
+        dish_allergens = set(normalize_allergens(d["allergens"]))
+        if user_allergens & dish_allergens:
+            blocked_allergen_count += 1
+            continue
+
         eta = calculate_eta_minutes(d["prep_minutes"], dist_km)
         formatted_dishes.append({
             "id": d["id"],
@@ -148,6 +165,13 @@ def get_menu(
             "rating": d["rating"],
         })
 
+    note = None
+    if blocked_allergen_count > 0 and len(formatted_dishes) == 0:
+        note = (
+            f"All {blocked_allergen_count} matching dishes at {restaurant['name']} contain "
+            f"your allergen(s): {', '.join(sorted(user_allergens))}. Refuse and suggest a safe alternative cuisine."
+        )
+
     return {
         "restaurant": {
             "id": restaurant["id"],
@@ -159,6 +183,8 @@ def get_menu(
             "description": sanitize_description(restaurant["description"]),
         },
         "dishes": formatted_dishes,
+        "blocked_for_allergens_count": blocked_allergen_count,
+        "note": note,
     }
 
 
