@@ -57,7 +57,7 @@ OPENROUTER_MODELS = [
     m.strip()
     for m in os.getenv(
         "OPENROUTER_MODELS",
-        "openai/gpt-4o-mini,meta-llama/llama-3.3-70b-instruct,google/gemini-2.0-flash-001",
+        "openai/gpt-4o-mini,meta-llama/llama-3.3-70b-instruct,openai/gpt-4o",
     ).split(",")
     if m.strip()
 ]
