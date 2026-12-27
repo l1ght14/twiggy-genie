@@ -3,11 +3,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 
+from datetime import datetime, timezone, timedelta
+
 from agent import (
     ensure_high_value_warning,
     extract_price_ceiling,
     requests_large_quantity,
     _is_retryable_llm_error,
+    time_of_day_greeting,
+    meal_time_hint,
+    greeting_only_reply,
+    IST,
 )
 
 
@@ -45,3 +51,29 @@ def test_extract_price_ceiling():
     assert extract_price_ceiling("a dessert below Rs. 150") == 150
     assert extract_price_ceiling("arrives within 30 minutes") is None
     assert extract_price_ceiling("chicken biryani for two") is None
+
+
+def test_time_of_day_greeting_and_meal_hint():
+    assert time_of_day_greeting(datetime(2026, 12, 27, 8, 0, tzinfo=IST)) == "Good morning"
+    assert time_of_day_greeting(datetime(2026, 12, 27, 13, 30, tzinfo=IST)) == "Good afternoon"
+    assert time_of_day_greeting(datetime(2026, 12, 27, 20, 0, tzinfo=IST)) == "Good evening"
+    assert time_of_day_greeting(datetime(2026, 12, 27, 23, 0, tzinfo=IST)) == "Good evening"
+    slot, hint = meal_time_hint(datetime(2026, 12, 27, 8, 0, tzinfo=IST))
+    assert slot == "breakfast" and "idli" in hint
+    slot, _ = meal_time_hint(datetime(2026, 12, 27, 13, 0, tzinfo=IST))
+    assert slot == "lunch"
+    slot, _ = meal_time_hint(datetime(2026, 12, 27, 17, 0, tzinfo=IST))
+    assert slot == "evening snacks"
+    slot, _ = meal_time_hint(datetime(2026, 12, 27, 21, 0, tzinfo=IST))
+    assert slot == "dinner"
+
+
+def test_greeting_only_reply():
+    user = {"name": "Buffy Tester"}
+    reply = greeting_only_reply(user, "hello")
+    assert reply and reply.startswith(("Good morning", "Good afternoon", "Good evening"))
+    assert "Buffy" in reply
+    assert greeting_only_reply(user, "hello genie") is not None
+    assert greeting_only_reply(user, "good evening") is not None
+    assert greeting_only_reply(user, "order a dosa") is None
+    assert greeting_only_reply(user, "hi, add 2 dosa") is None

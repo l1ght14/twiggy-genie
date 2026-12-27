@@ -104,6 +104,13 @@ const LIVE_STATUS_LABELS = {
   CANCELLED: 'Cancelled',
 };
 
+function timeOfDayGreeting() {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
 export default function ChatPanel({ user, onCartUpdate, liveOrder }) {
   const toast = useToast();
   const [messages, setMessages] = useState([]);
@@ -259,7 +266,7 @@ export default function ChatPanel({ user, onCartUpdate, liveOrder }) {
               <Lamp className="h-8 w-8" />
             </div>
             <h3 className="mt-4 font-display text-2xl font-bold tracking-tight text-ink-900">
-              Make a wish, {firstName}
+              {timeOfDayGreeting()}, {firstName}
             </h3>
             <p className="mt-1.5 max-w-xs text-sm leading-relaxed text-stone-500">
               Tell me what you are craving. I will respect your diet and allergens and build your

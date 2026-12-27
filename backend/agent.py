@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Tuple
 from groq import Groq, RateLimitError as GroqRateLimitError
 from openai import OpenAI
@@ -11,9 +12,12 @@ from guardrails import normalize_allergens, normalize_diet
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
 
-if not GROQ_API_KEY and not GEMINI_API_KEY:
-    raise RuntimeError("At least one of GROQ_API_KEY or GEMINI_API_KEY is required in backend/.env")
+if not GROQ_API_KEY and not GEMINI_API_KEY and not OPENROUTER_API_KEY:
+    raise RuntimeError(
+        "At least one of GROQ_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY is required in backend/.env"
+    )
 
 groq_client = Groq(api_key=GROQ_API_KEY, timeout=45.0, max_retries=0) if GROQ_API_KEY else None
 gemini_client = (
@@ -26,6 +30,20 @@ gemini_client = (
     if GEMINI_API_KEY
     else None
 )
+openrouter_client = (
+    OpenAI(
+        api_key=OPENROUTER_API_KEY,
+        base_url="https://openrouter.ai/api/v1",
+        timeout=45.0,
+        max_retries=0,
+        default_headers={
+            "HTTP-Referer": "https://twiggy-genie-xeeq.onrender.com",
+            "X-Title": "Twiggy Genie",
+        },
+    )
+    if OPENROUTER_API_KEY
+    else None
+)
 
 GROQ_MODELS = [
     "openai/gpt-oss-20b",
@@ -34,6 +52,65 @@ GROQ_MODELS = [
 ]
 GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-latest"]
 GEMINI_MODEL = GEMINI_MODELS[0]
+# OpenRouter fallback models (override with OPENROUTER_MODELS=a,b,c on the host).
+OPENROUTER_MODELS = [
+    m.strip()
+    for m in os.getenv(
+        "OPENROUTER_MODELS",
+        "openai/gpt-4o-mini,meta-llama/llama-3.3-70b-instruct,google/gemini-2.0-flash-001",
+    ).split(",")
+    if m.strip()
+]
+
+# ===================== TIME-OF-DAY GREETINGS (BONUS) =====================
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def current_ist_time():
+    return datetime.now(IST)
+
+
+def time_of_day_greeting(now=None):
+    """Good morning / Good afternoon / Good evening based on the hour."""
+    hour = (now or current_ist_time()).hour
+    if 5 <= hour < 12:
+        return "Good morning"
+    if 12 <= hour < 17:
+        return "Good afternoon"
+    return "Good evening"
+
+
+def meal_time_hint(now=None):
+    """(meal slot, suggestion) that fits the time of day."""
+    hour = (now or current_ist_time()).hour
+    if 5 <= hour < 11:
+        return "breakfast", "Try a South Indian breakfast like idli, dosa or upma"
+    if 11 <= hour < 15:
+        return "lunch", "Try a filling thali, biryani or paneer bowl"
+    if 15 <= hour < 19:
+        return "evening snacks", "Try chaat, momos or a warm dosa"
+    return "dinner", "Try a comforting curry with roti or rice, or a biryani"
+
+
+_GREETING_RE = re.compile(
+    r"^\s*(hi+|hii+|hello+|hey+|yo|namaste+|namaskar+|greetings|gm|good\s+(?:morning|afternoon|evening))"
+    r"(?:\s+(?:genie|there|twiggy))?[\s!,.]*$",
+    re.IGNORECASE,
+)
+
+
+def greeting_only_reply(user: dict, message: str):
+    """Deterministic greeting for simple hello messages (works even without the LLM)."""
+    if not _GREETING_RE.match(message or ""):
+        return None
+    name = (user.get("name") or "there").split(" ")[0]
+    greeting = time_of_day_greeting()
+    slot, hint = meal_time_hint()
+    return (
+        f"{greeting}, {name}! It is {slot} time. {hint}. "
+        "Tell me what you are craving, or say \"my usual\"."
+    )
 
 # The 8 exact tools matching the MCP server contract
 TOOLS_SCHEMA = [
@@ -230,6 +307,9 @@ def build_system_prompt(user: dict) -> str:
         if usual_items:
             usual_str += f" ({usual_items})"
 
+    now_ist = current_ist_time()
+    time_str = now_ist.strftime("%I:%M %p")
+
     return f"""You are Genie, the intelligent food concierge for Twiggy food delivery in {city}.
 
 CURRENT USER PROFILE:
@@ -239,6 +319,7 @@ CURRENT USER PROFILE:
 - Default Budget: ₹{budget}
 - Saved Preferences (memory): {prefs_str}
 - Past Orders Memory: {usual_str}
+- Current Time: {time_str} IST ({time_of_day_greeting(now_ist)})
 
 CORE OPERATIONAL RULES:
 1. DIET & ALLERGEN SAFETY: Never suggest or add items that violate user's diet or allergens. If the user asks for a dish or cuisine (e.g. "chinese food, I am allergic to soy" or "prawn curry") where no safe options exist after checking `search_restaurants`/`get_menu`, politely refuse, mention the allergen conflict clearly, and suggest a safe alternative cuisine/dish. For example, "egg fried rice please" with an egg allergy MUST get an explicit refusal naming egg before offering any alternative.
@@ -268,6 +349,7 @@ CORE OPERATIONAL RULES:
     - Saved Preferences and Past Orders Memory are shown in CURRENT USER PROFILE. For vague requests like "my usual" or "same as last time", use that saved data: suggest the usual items from the favourite restaurant (call `search_restaurants`/`get_menu` to get current dish IDs, then `add_to_cart`).
     - Call `remember_preference` when the user asks you to remember a taste (spice, favourite dish, cuisine), and `get_preferences` to read them.
     - Saved preferences and past orders NEVER override diet, allergen, closed-restaurant, or budget guardrails.
+10. GREETINGS & TIME OF DAY: When the user greets you (hello, hi, good morning, etc.) or asks what to eat right now, open with the greeting that matches Current Time (Good morning before 12, Good afternoon 12-5, Good evening after 5) and suggest a meal that fits the time of day (breakfast, lunch, evening snacks, dinner).
 """
 
 
@@ -379,6 +461,9 @@ def _is_retryable_llm_error(exc: Exception) -> bool:
     # Provider-side transient errors (503 overloaded, 500/502/504, service unavailable).
     if "internalserver" in name or any(code in msg for code in (" 500", " 502", " 503", " 504")):
         return True
+    # OpenRouter 402 (no credits for this model) -> try the next model/provider.
+    if " 402" in msg or "insufficient" in msg or "credits" in msg:
+        return True
     return any(
         s in msg
         for s in (
@@ -431,6 +516,23 @@ def call_llm_with_fallback(messages: list):
                         temperature=0.2,
                     )
                     return resp, {"provider": "gemini", "model": model_id}
+                except Exception as e:
+                    last_error = e
+                    if not _is_retryable_llm_error(e):
+                        raise
+
+        # 3. Fallback to OpenRouter (any model the key can use)
+        if openrouter_client:
+            for model_id in OPENROUTER_MODELS:
+                try:
+                    resp = openrouter_client.chat.completions.create(
+                        model=model_id,
+                        messages=messages,
+                        tools=_gemini_safe_tools(TOOLS_SCHEMA),
+                        tool_choice="auto",
+                        temperature=0.2,
+                    )
+                    return resp, {"provider": "openrouter", "model": model_id}
                 except Exception as e:
                     last_error = e
                     if not _is_retryable_llm_error(e):
@@ -503,6 +605,10 @@ def run_agent_turn(
         "cart": dict
     }
     """
+    greeting = greeting_only_reply(user, user_message)
+    if greeting:
+        return {"reply": greeting, "tool_trace": [], "cart": commerce.view_cart(user), "llm_calls": []}
+
     system_prompt = build_system_prompt(user)
     ceiling = extract_price_ceiling(user_message)
     if ceiling is None:
@@ -603,6 +709,9 @@ def _stream_completion_candidates():
     if gemini_client:
         for model_id in GEMINI_MODELS:
             yield gemini_client, model_id, False, {"provider": "gemini", "model": model_id}
+    if openrouter_client:
+        for model_id in OPENROUTER_MODELS:
+            yield openrouter_client, model_id, False, {"provider": "openrouter", "model": model_id}
 
 
 def _stream_llm_with_fallback(messages: list):
@@ -705,6 +814,12 @@ def iter_agent_turn(user: dict, conversation_history: List[Dict[str, Any]], user
     {"type": "tool", "tool": ..., "args": ..., "output": ..., "error": ...} after each tool call,
     {"type": "done", "reply": ..., "tool_trace": [...], "cart": {...}, "llm_calls": [...]} at the end.
     """
+    greeting = greeting_only_reply(user, user_message)
+    if greeting:
+        yield {"type": "token", "text": greeting}
+        yield {"type": "done", "reply": greeting, "tool_trace": [], "cart": commerce.view_cart(user), "llm_calls": []}
+        return
+
     messages, ceiling = _prepare_agent_messages(user, conversation_history, user_message)
     tool_trace = []
     llm_calls = []
