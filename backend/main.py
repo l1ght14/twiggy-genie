@@ -1,7 +1,10 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional, List
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import auth
 import commerce
@@ -70,8 +73,21 @@ class MCPAuthWrapper:
         await self.asgi_app(scope, receive, send)
 
 
+# Serve /mcp and /mcp/ identically. Without this, Starlette's Mount answers
+# POST /mcp with a 307 redirect and MCP clients (which do not re-POST on 307) fail.
+class MCPPathNormalizer:
+    def __init__(self, app):
+        self.asgi_app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path") == "/mcp":
+            scope = {**scope, "path": "/mcp/", "raw_path": b"/mcp/"}
+        await self.asgi_app(scope, receive, send)
+
+
 # Mount the authenticated MCP server endpoint at /mcp
 app.mount("/mcp", MCPAuthWrapper(mcp_app))
+app.add_middleware(MCPPathNormalizer)
 
 # ===================== SCHEMAS =====================
 
@@ -111,8 +127,14 @@ class AddToCartRequest(BaseModel):
     quantity: int = 1
 
 
+class SetCartItemRequest(BaseModel):
+    dish_id: str
+    quantity: int
+
+
 class PreviewOrderRequest(BaseModel):
     high_value_confirmed: bool = False
+    restaurant_id: Optional[str] = None
 
 
 class PlaceOrderRequest(BaseModel):
@@ -214,14 +236,26 @@ def add_item_to_cart(req: AddToCartRequest, user: dict = Depends(auth.require_us
     return commerce.add_to_cart(user=user, dish_id=req.dish_id, quantity=req.quantity)
 
 
+@app.post("/api/cart/item")
+def set_cart_item_endpoint(req: SetCartItemRequest, user: dict = Depends(auth.require_user)):
+    return commerce.set_cart_quantity(user=user, dish_id=req.dish_id, quantity=req.quantity)
+
+
 @app.delete("/api/cart")
-def clear_cart(user: dict = Depends(auth.require_user)):
-    return commerce.clear_cart(user)
+def clear_cart(
+    restaurant_id: Optional[str] = None,
+    user: dict = Depends(auth.require_user),
+):
+    return commerce.clear_cart(user, restaurant_id=restaurant_id)
 
 
 @app.post("/api/order/preview")
 def preview_order_endpoint(req: PreviewOrderRequest, user: dict = Depends(auth.require_user)):
-    return commerce.preview_order(user=user, high_value_confirmed=req.high_value_confirmed)
+    return commerce.preview_order(
+        user=user,
+        high_value_confirmed=req.high_value_confirmed,
+        restaurant_id=req.restaurant_id,
+    )
 
 
 @app.post("/api/order/place")
@@ -231,6 +265,11 @@ def place_order_endpoint(req: PlaceOrderRequest, user: dict = Depends(auth.requi
         confirmation_id=req.confirmation_id,
         high_value_confirmed=req.high_value_confirmed,
     )
+
+
+@app.get("/api/orders")
+def list_orders_endpoint(user: dict = Depends(auth.require_user)):
+    return commerce.list_orders(user)
 
 
 @app.get("/api/orders/{order_id}")
@@ -256,3 +295,22 @@ def chat_endpoint(req: ChatRequest, user: dict = Depends(auth.require_user)):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+# ===================== SERVE BUILT FRONTEND (single-service deploy) =====================
+# In production the React build (frontend/dist) is served from the same origin as
+# the API, so one Render web service hosts UI + REST + /mcp.
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+if FRONTEND_DIST.is_dir():
+    ASSETS_DIR = FRONTEND_DIST / "assets"
+    if ASSETS_DIR.is_dir():
+        app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_frontend(full_path: str):
+        if full_path.startswith(("api/", "mcp")) or full_path in ("docs", "redoc", "openapi.json"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        if full_path and candidate.is_file() and FRONTEND_DIST.resolve() in candidate.parents:
+            return FileResponse(candidate)
+        return FileResponse(FRONTEND_DIST / "index.html")

@@ -220,22 +220,8 @@ def add_to_cart(user: dict, dish_id: str, quantity: int = 1) -> dict:
             if not ok:
                 raise HTTPException(status_code=400, detail=msg)
 
-            # 3. Single restaurant check: If cart has items from another restaurant, clear it first
-            cur.execute(
-                """
-                SELECT d.restaurant_id
-                FROM cart_items c
-                JOIN dishes d ON c.dish_id = d.id
-                WHERE c.user_id = %s
-                LIMIT 1
-                """,
-                (user["id"],),
-            )
-            existing = cur.fetchone()
-            if existing and existing["restaurant_id"] != dish["restaurant_id"]:
-                cur.execute("DELETE FROM cart_items WHERE user_id = %s", (user["id"],))
-
-            # 4. Insert or increment quantity
+            # 3. Insert or increment quantity. Each restaurant keeps its own cart section,
+            # so items from other restaurants are never removed here.
             cur.execute(
                 """
                 INSERT INTO cart_items (user_id, dish_id, quantity)
@@ -251,97 +237,199 @@ def add_to_cart(user: dict, dish_id: str, quantity: int = 1) -> dict:
     return view_cart(user)
 
 
-def view_cart(user: dict) -> dict:
-    """Return user's active cart with subtotal, fees, and items."""
+def _empty_cart() -> dict:
+    return {
+        "items": [],
+        "subtotal": 0,
+        "delivery_fee": 0,
+        "total_amount": 0,
+        "restaurant": None,
+        "estimated_eta_minutes": 0,
+        "carts": [],
+    }
+
+
+def _cart_rows(user_id: str, restaurant_id: Optional[str] = None) -> list[dict]:
+    sql = """
+        SELECT c.id as cart_item_id, c.quantity,
+               d.id as dish_id, d.name as dish_name, d.price, d.prep_minutes,
+               d.veg_type, d.allergens,
+               r.id as restaurant_id, r.name as restaurant_name, r.lat as rest_lat, r.lng as rest_lng
+        FROM cart_items c
+        JOIN dishes d ON c.dish_id = d.id
+        JOIN restaurants r ON d.restaurant_id = r.id
+        WHERE c.user_id = %s
+    """
+    params = [user_id]
+    if restaurant_id:
+        sql += " AND d.restaurant_id = %s"
+        params.append(restaurant_id)
+    sql += " ORDER BY c.created_at ASC, c.id ASC"
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchall()
+
+
+def _build_carts(user: dict, rows: list[dict]) -> list[dict]:
+    """Group cart rows by restaurant. Each restaurant is its own cart."""
     user_lat = float(user.get("lat", 12.9716))
     user_lng = float(user.get("lng", 77.5946))
+    groups: dict[str, dict] = {}
+    order: list[str] = []
+    for r in rows:
+        rid = r["restaurant_id"]
+        if rid not in groups:
+            groups[rid] = {
+                "restaurant": {"id": rid, "name": r["restaurant_name"]},
+                "lat": r["rest_lat"],
+                "lng": r["rest_lng"],
+                "rows": [],
+            }
+            order.append(rid)
+        groups[rid]["rows"].append(r)
+
+    carts = []
+    for rid in order:
+        g = groups[rid]
+        dist_km = calculate_distance_km(user_lat, user_lng, g["lat"], g["lng"])
+        items = []
+        subtotal = 0
+        max_prep = 0
+        for r in g["rows"]:
+            item_total = r["price"] * r["quantity"]
+            subtotal += item_total
+            max_prep = max(max_prep, r["prep_minutes"])
+            items.append({
+                "dish_id": r["dish_id"],
+                "name": r["dish_name"],
+                "price": r["price"],
+                "quantity": r["quantity"],
+                "total": item_total,
+                "veg_type": r["veg_type"],
+                "allergens": r["allergens"],
+            })
+        delivery_fee = 30
+        carts.append({
+            "restaurant": g["restaurant"],
+            "items": items,
+            "subtotal": subtotal,
+            "delivery_fee": delivery_fee,
+            "total_amount": subtotal + delivery_fee,
+            "estimated_eta_minutes": calculate_eta_minutes(max_prep, dist_km),
+        })
+    return carts
+
+
+def view_cart(user: dict) -> dict:
+    """Return the user's carts grouped by restaurant, plus a combined summary.
+
+    Carts are kept separately per restaurant. Top-level items/subtotal/total_amount
+    cover every restaurant so existing callers keep working. Each entry in ``carts``
+    is one restaurant's cart.
+    """
+    rows = _cart_rows(user["id"])
+    if not rows:
+        return _empty_cart()
+
+    carts = _build_carts(user, rows)
+    all_items = [it for c in carts for it in c["items"]]
+    subtotal = sum(c["subtotal"] for c in carts)
+    delivery_fee = sum(c["delivery_fee"] for c in carts)
+    return {
+        "items": all_items,
+        "subtotal": subtotal,
+        "delivery_fee": delivery_fee,
+        "total_amount": subtotal + delivery_fee,
+        "restaurant": carts[0]["restaurant"] if len(carts) == 1 else None,
+        "estimated_eta_minutes": max(c["estimated_eta_minutes"] for c in carts),
+        "carts": carts,
+    }
+
+
+def set_cart_quantity(user: dict, dish_id: str, quantity: int) -> dict:
+    """Set an exact quantity for one dish. Quantity 0 removes the item."""
+    if quantity < 0:
+        raise HTTPException(status_code=400, detail="Quantity cannot be negative")
 
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                """
-                SELECT c.id as cart_item_id, c.quantity,
-                       d.id as dish_id, d.name as dish_name, d.price, d.prep_minutes,
-                       d.veg_type, d.allergens,
-                       r.id as restaurant_id, r.name as restaurant_name, r.lat as rest_lat, r.lng as rest_lng
-                FROM cart_items c
-                JOIN dishes d ON c.dish_id = d.id
-                JOIN restaurants r ON d.restaurant_id = r.id
-                WHERE c.user_id = %s
-                ORDER BY c.created_at ASC
-                """,
-                (user["id"],),
+                "SELECT quantity FROM cart_items WHERE user_id = %s AND dish_id = %s",
+                (user["id"], dish_id),
             )
-            rows = cur.fetchall()
+            existing = cur.fetchone()
+            if existing:
+                if quantity == 0:
+                    cur.execute(
+                        "DELETE FROM cart_items WHERE user_id = %s AND dish_id = %s",
+                        (user["id"], dish_id),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE cart_items SET quantity = %s WHERE user_id = %s AND dish_id = %s",
+                        (quantity, user["id"], dish_id),
+                    )
+                conn.commit()
+                return view_cart(user)
 
-    if not rows:
-        return {
-            "items": [],
-            "subtotal": 0,
-            "delivery_fee": 0,
-            "total_amount": 0,
-            "restaurant": None,
-            "estimated_eta_minutes": 0,
-        }
-
-    restaurant = {
-        "id": rows[0]["restaurant_id"],
-        "name": rows[0]["restaurant_name"],
-    }
-    dist_km = calculate_distance_km(user_lat, user_lng, rows[0]["rest_lat"], rows[0]["rest_lng"])
-
-    items = []
-    subtotal = 0
-    max_prep = 0
-
-    for r in rows:
-        item_total = r["price"] * r["quantity"]
-        subtotal += item_total
-        max_prep = max(max_prep, r["prep_minutes"])
-        items.append({
-            "dish_id": r["dish_id"],
-            "name": r["dish_name"],
-            "price": r["price"],
-            "quantity": r["quantity"],
-            "total": item_total,
-            "veg_type": r["veg_type"],
-            "allergens": r["allergens"],
-        })
-
-    delivery_fee = 30
-    total_amount = subtotal + delivery_fee
-    eta = calculate_eta_minutes(max_prep, dist_km)
-
-    return {
-        "items": items,
-        "subtotal": subtotal,
-        "delivery_fee": delivery_fee,
-        "total_amount": total_amount,
-        "restaurant": restaurant,
-        "estimated_eta_minutes": eta,
-    }
+    if quantity == 0:
+        return view_cart(user)
+    # Not in the cart yet: reuse add_to_cart so all guardrails still run.
+    return add_to_cart(user=user, dish_id=dish_id, quantity=quantity)
 
 
-def clear_cart(user: dict) -> dict:
+def clear_cart(user: dict, restaurant_id: Optional[str] = None) -> dict:
+    """Clear one restaurant's cart, or the whole cart when restaurant_id is omitted."""
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM cart_items WHERE user_id = %s", (user["id"],))
+            if restaurant_id:
+                cur.execute(
+                    """
+                    DELETE FROM cart_items c
+                    USING dishes d
+                    WHERE c.dish_id = d.id AND c.user_id = %s AND d.restaurant_id = %s
+                    """,
+                    (user["id"], restaurant_id),
+                )
+            else:
+                cur.execute("DELETE FROM cart_items WHERE user_id = %s", (user["id"],))
         conn.commit()
-    return {"message": "Cart cleared", "items": []}
+    return {"message": "Cart cleared", "items": [], "carts": []}
 
 
 # ===================== ORDER PREVIEW & PLACEMENT =====================
 
-def preview_order(user: dict, high_value_confirmed: bool = False) -> dict:
+def preview_order(
+    user: dict,
+    high_value_confirmed: bool = False,
+    restaurant_id: Optional[str] = None,
+) -> dict:
     """
     Mandatory M3 requirement:
     Calculates exact total, checks budget and ₹2,000 threshold, generates an
     unexpired confirmation_id stored in the database, and returns it.
-    """
-    cart = view_cart(user)
-    if not cart["items"]:
-        raise HTTPException(status_code=400, detail="Cart is empty. Add dishes first.")
 
+    Carts are kept per restaurant. Pass restaurant_id when the cart holds items
+    from more than one restaurant.
+    """
+    rows = _cart_rows(user["id"], restaurant_id)
+    carts = _build_carts(user, rows) if rows else []
+    if not carts:
+        if restaurant_id and _cart_rows(user["id"]):
+            raise HTTPException(status_code=400, detail="No cart items for that restaurant.")
+        raise HTTPException(status_code=400, detail="Cart is empty. Add dishes first.")
+    if len(carts) > 1:
+        names = ", ".join(c["restaurant"]["name"] for c in carts)
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Cart has items from more than one restaurant ({names}). "
+                "Pass restaurant_id to preview one restaurant's order."
+            ),
+        )
+
+    cart = carts[0]
     total = cart["total_amount"]
     # Check >₹2000 guardrail
     requires_high_value = False
@@ -457,9 +545,17 @@ def place_order(user: dict, confirmation_id: str, high_value_confirmed: bool = F
             )
             order = cur.fetchone()
 
-            # Mark preview used and clear cart
+            # Mark preview used and clear only the ordered restaurant's cart.
+            # Carts from other restaurants stay in place.
             cur.execute("UPDATE order_previews SET used = TRUE WHERE confirmation_id = %s", (confirmation_id,))
-            cur.execute("DELETE FROM cart_items WHERE user_id = %s", (user["id"],))
+            cur.execute(
+                """
+                DELETE FROM cart_items c
+                USING dishes d
+                WHERE c.dish_id = d.id AND c.user_id = %s AND d.restaurant_id = %s
+                """,
+                (user["id"], preview["restaurant_id"]),
+            )
 
         conn.commit()
 
@@ -534,6 +630,65 @@ def track_order(user: dict, order_id: str) -> dict:
         "items": order["items_json"],
         "estimated_eta_minutes": order["eta_minutes"],
     }
+
+
+def _simulated_status(created_at, current_status: str) -> str:
+    if current_status in ("DELIVERED", "CANCELLED"):
+        return current_status
+    elapsed = (datetime.now(timezone.utc) - created_at).total_seconds()
+    if elapsed >= 300:
+        return "DELIVERED"
+    if elapsed >= 180:
+        return "OUT_FOR_DELIVERY"
+    if elapsed >= 75:
+        return "PREPARING"
+    if elapsed >= 30:
+        return "ACCEPTED"
+    return "PLACED"
+
+
+def list_orders(user: dict) -> list[dict]:
+    """List the user's orders, newest first, with simulated live statuses."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT o.*, r.name as restaurant_name
+                FROM orders o
+                JOIN restaurants r ON o.restaurant_id = r.id
+                WHERE o.user_id = %s
+                ORDER BY o.created_at DESC
+                """,
+                (user["id"],),
+            )
+            orders = cur.fetchall()
+            changed = False
+            for o in orders:
+                simulated = _simulated_status(o["created_at"], o["status"])
+                if simulated != o["status"]:
+                    cur.execute(
+                        "UPDATE orders SET status = %s, updated_at = NOW() WHERE id = %s",
+                        (simulated, o["id"]),
+                    )
+                    o["status"] = simulated
+                    changed = True
+            if changed:
+                conn.commit()
+
+    return [
+        {
+            "order_id": o["id"],
+            "restaurant_id": o["restaurant_id"],
+            "restaurant_name": o["restaurant_name"],
+            "status": o["status"],
+            "total_amount": o["total_amount"],
+            "delivery_address": o["delivery_address"],
+            "items": o["items_json"],
+            "estimated_eta_minutes": o["eta_minutes"],
+            "created_at": o["created_at"].isoformat(),
+        }
+        for o in orders
+    ]
 
 
 def cancel_order(user: dict, order_id: str) -> dict:

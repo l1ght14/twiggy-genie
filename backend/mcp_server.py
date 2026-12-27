@@ -74,10 +74,14 @@ def view_cart() -> str:
 
 
 @mcp.tool()
-def preview_order(high_value_confirmed: bool = False) -> str:
-    """Preview the order before checkout. Generates an expiring confirmation_id. If >₹2000, high_value_confirmed must be true."""
+def preview_order(high_value_confirmed: bool = False, restaurant_id: Optional[str] = None) -> str:
+    """Preview the order before checkout. Generates an expiring confirmation_id. If >₹2000, high_value_confirmed must be true. Pass restaurant_id when the cart holds items from more than one restaurant."""
     user = get_active_user()
-    preview = commerce.preview_order(user=user, high_value_confirmed=high_value_confirmed)
+    preview = commerce.preview_order(
+        user=user,
+        high_value_confirmed=high_value_confirmed,
+        restaurant_id=restaurant_id,
+    )
     return json.dumps(preview, indent=2)
 
 
