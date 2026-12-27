@@ -29,11 +29,12 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Twiggy Genie Commerce API", version="1.0.0", lifespan=lifespan)
 
-# Allow React / Vercel frontend
+# Auth uses Bearer tokens in a header (no cookies), so credentials mode is off and
+# wildcard origins are safe for the Vite dev server / separate frontend hosts.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

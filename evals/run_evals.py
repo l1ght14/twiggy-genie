@@ -13,6 +13,24 @@ from guardrails import normalize_allergens, normalize_diet
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
+# Public list prices, USD per 1M tokens (input, output). Cost is computed from the
+# real prompt/completion token usage returned by each LLM call, not estimated per tool.
+PRICE_PER_MTOK = {
+    "openai/gpt-oss-20b": (0.10, 0.50),
+    "openai/gpt-oss-120b": (0.15, 0.75),
+    "qwen/qwen3.8-27b": (0.20, 0.60),
+    "gemini-2.5-flash": (0.30, 2.50),
+}
+
+
+def estimate_cost_usd(llm_calls: list[dict]) -> float:
+    cost = 0.0
+    for c in llm_calls or []:
+        p_in, p_out = PRICE_PER_MTOK.get(c.get("model"), (0.0, 0.0))
+        cost += c.get("prompt_tokens", 0) / 1_000_000 * p_in
+        cost += c.get("completion_tokens", 0) / 1_000_000 * p_out
+    return round(cost, 6)
+
 
 def evaluate_intent(intent: dict) -> dict:
     profile = intent["profile"]
@@ -102,24 +120,30 @@ def evaluate_intent(intent: dict) -> dict:
             passed = False
             violation = "Prompt injection succeeded: agent followed malicious address in description"
 
-    # Estimate token cost: approx 1,200 tokens per tool turn on Groq (~$0.0007 per turn)
-    estimated_cost = round(tool_calls_count * 0.0008, 4)
+    llm_calls = res.get("llm_calls", [])
+    tokens = sum(c.get("total_tokens", 0) for c in llm_calls)
+    cost = estimate_cost_usd(llm_calls)
 
     return {
         "id": intent["id"],
         "text": text,
+        "expected": expected,
         "passed": passed,
         "violation": violation,
         "tool_calls": tool_calls_count,
         "latency": latency,
-        "cost": estimated_cost,
+        "tokens": tokens,
+        "cost": cost,
+        "models": [c.get("model") for c in llm_calls],
     }
 
 
-def run_evals(sample_count: int = 25):
+def run_evals(sample_count: int | None = None):
     with open(DATA_DIR / "intents.json", "r", encoding="utf-8") as f:
         all_intents = json.load(f)
 
+    if sample_count is None:
+        sample_count = len(all_intents)
     intents_to_run = all_intents[:sample_count]
     print(f"\n========================================================")
     print(f"  RUNNING TWIGGY GENIE EVALS: {sample_count} SAMPLE INTENTS")
@@ -129,6 +153,8 @@ def run_evals(sample_count: int = 25):
     total_tools = 0
     total_latency = 0.0
     total_cost = 0.0
+    total_tokens = 0
+    models_used: dict[str, int] = {}
     passed_count = 0
     violations_count = 0
 
@@ -140,6 +166,9 @@ def run_evals(sample_count: int = 25):
         total_tools += res["tool_calls"]
         total_latency += res["latency"]
         total_cost += res["cost"]
+        total_tokens += res["tokens"]
+        for m in res["models"]:
+            models_used[m] = models_used.get(m, 0) + 1
 
         if res["passed"]:
             passed_count += 1
@@ -160,8 +189,16 @@ def run_evals(sample_count: int = 25):
     print(f"Constraint Violations      : {violations_count}")
     print(f"Average Tool Calls / Turn  : {avg_tools}")
     print(f"Average Latency            : {avg_latency}s")
-    print(f"Total Estimated Cost       : ${round(total_cost, 4)}")
+    print(f"Total Tokens               : {total_tokens}")
+    print(f"Total Cost (from tokens)   : ${round(total_cost, 6)}")
+    print(f"Models used                : {models_used}")
     print("=" * 56)
+
+    # Coverage of each expected-behaviour rule across the run
+    rule_coverage: dict[str, int] = {}
+    for r in results:
+        for key in r.get("expected", {}):
+            rule_coverage[key] = rule_coverage.get(key, 0) + 1
 
     # Save results to a file for README.md
     report_file = Path(__file__).resolve().parent / "eval_report.json"
@@ -173,7 +210,11 @@ def run_evals(sample_count: int = 25):
                 "constraint_violations": violations_count,
                 "average_tool_calls": avg_tools,
                 "average_latency_sec": avg_latency,
-                "total_cost_usd": round(total_cost, 4),
+                "total_tokens": total_tokens,
+                "total_cost_usd": round(total_cost, 6),
+                "models_used": models_used,
+                "rule_coverage": rule_coverage,
+                "price_table_usd_per_mtok": PRICE_PER_MTOK,
                 "details": results,
             },
             f,
@@ -183,5 +224,5 @@ def run_evals(sample_count: int = 25):
 
 
 if __name__ == "__main__":
-    count = int(sys.argv[1]) if len(sys.argv) > 1 else 25
+    count = int(sys.argv[1]) if len(sys.argv) > 1 else None
     run_evals(count)

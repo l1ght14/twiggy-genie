@@ -307,13 +307,14 @@ def call_llm_with_fallback(messages: list):
     if groq_client:
         for model_id in GROQ_MODELS:
             try:
-                return groq_client.chat.completions.create(
+                resp = groq_client.chat.completions.create(
                     model=model_id,
                     messages=messages,
                     tools=TOOLS_SCHEMA,
                     tool_choice="auto",
                     temperature=0.2,
                 )
+                return resp, {"provider": "groq", "model": model_id}
             except GroqRateLimitError:
                 continue
             except Exception as e:
@@ -323,13 +324,14 @@ def call_llm_with_fallback(messages: list):
 
     # 2. Automatic fallback to Google Gemini
     if gemini_client:
-        return gemini_client.chat.completions.create(
+        resp = gemini_client.chat.completions.create(
             model=GEMINI_MODEL,
             messages=messages,
             tools=_gemini_safe_tools(TOOLS_SCHEMA),
             tool_choice="auto",
             temperature=0.2,
         )
+        return resp, {"provider": "gemini", "model": GEMINI_MODEL}
 
     raise RuntimeError("All configured LLM providers hit rate limits.")
 
@@ -355,10 +357,18 @@ def run_agent_turn(
     messages.append({"role": "user", "content": user_message})
 
     tool_trace = []
+    llm_calls = []  # real token usage per LLM call, for honest cost accounting
     max_turns = 6  # Safety cap against runaways
 
     for _ in range(max_turns):
-        response = call_llm_with_fallback(messages)
+        response, meta = call_llm_with_fallback(messages)
+        u = getattr(response, "usage", None)
+        llm_calls.append({
+            **meta,
+            "prompt_tokens": getattr(u, "prompt_tokens", 0) or 0,
+            "completion_tokens": getattr(u, "completion_tokens", 0) or 0,
+            "total_tokens": getattr(u, "total_tokens", 0) or 0,
+        })
 
         choice = response.choices[0]
         msg = choice.message
@@ -370,6 +380,7 @@ def run_agent_turn(
                 "reply": msg.content or "",
                 "tool_trace": tool_trace,
                 "cart": commerce.view_cart(user),
+                "llm_calls": llm_calls,
             }
 
         # Otherwise, process tool calls
@@ -398,4 +409,5 @@ def run_agent_turn(
         "reply": "I have updated your request. Let me know if you would like to proceed with the order.",
         "tool_trace": tool_trace,
         "cart": commerce.view_cart(user),
+        "llm_calls": llm_calls,
     }
