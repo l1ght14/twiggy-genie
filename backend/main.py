@@ -291,11 +291,18 @@ def cancel_order_endpoint(order_id: str, user: dict = Depends(auth.require_user)
 @app.post("/api/chat")
 def chat_endpoint(req: ChatRequest, user: dict = Depends(auth.require_user)):
     history_dicts = [{"role": m.role, "content": m.content} for m in req.history]
-    return run_agent_turn(
-        user=user,
-        conversation_history=history_dicts,
-        user_message=req.message,
-    )
+    try:
+        return run_agent_turn(
+            user=user,
+            conversation_history=history_dicts,
+            user_message=req.message,
+        )
+    except RuntimeError as e:
+        # Free-tier LLM rate limits (Groq + Gemini) shouldn't look like a crashed server.
+        raise HTTPException(
+            status_code=503,
+            detail="Our AI provider is temporarily rate-limited. Please retry in a few minutes.",
+        ) from e
 
 # ===================== HEALTH CHECK =====================
 
