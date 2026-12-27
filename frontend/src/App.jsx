@@ -62,6 +62,7 @@ export default function App() {
   const [cart, setCart] = useState(EMPTY_CART);
   const [orderId, setOrderId] = useState(getSavedOrder);
   const [orders, setOrders] = useState([]);
+  const [liveOrder, setLiveOrder] = useState(null);
 
   const logout = useCallback(() => {
     setToken(null);
@@ -146,6 +147,13 @@ export default function App() {
       cancelled = true;
     };
   }, [user, refreshCart, refreshOrders]);
+
+  // G3: live order status pushed from the tracker's SSE stream, shown in chat too.
+  useEffect(() => {
+    const onStatus = (e) => setLiveOrder(e.detail || null);
+    window.addEventListener('twiggy:order-status', onStatus);
+    return () => window.removeEventListener('twiggy:order-status', onStatus);
+  }, []);
 
   // Global 401 handler: kick back to the login screen.
   useEffect(() => {
@@ -272,7 +280,7 @@ export default function App() {
       {/* Workspace */}
       <main className="mx-auto grid w-full max-w-[1500px] grid-cols-1 flex-1 gap-4 p-4 lg:grid-cols-2 lg:gap-5 lg:p-6">
         <div className="min-w-0 h-[70vh] min-h-[520px] lg:h-[calc(100vh-7.5rem)]">
-          <ChatPanel user={user} onCartUpdate={setCart} />
+          <ChatPanel user={user} onCartUpdate={setCart} liveOrder={liveOrder} />
         </div>
 
         <div className="flex min-w-0 h-[78vh] min-h-[560px] flex-col overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-[0_22px_60px_-40px_rgba(33,26,64,0.5)] lg:h-[calc(100vh-7.5rem)]">

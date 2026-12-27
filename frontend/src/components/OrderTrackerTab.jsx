@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, API_URL, getToken } from '../api';
 import { useToast } from './Toast.jsx';
 import { Truck, Clock, MapPin, Check, X, AlertTriangle, RefreshCw, Lamp } from './icons.jsx';
 import { asList, inr } from '../format.js';
@@ -125,39 +125,99 @@ export default function OrderTrackerTab({
     setLoading(Boolean(orderId));
   }, [orderId]);
 
-  // Poll every 8 seconds while the order is still active.
+  // G3: live tracking over Server-Sent Events. The server pushes a 'status' event whenever
+  // the simulated status changes (and closes on DELIVERED/CANCELLED). Reconnects on drops.
   useEffect(() => {
     if (!orderId) return;
     let alive = true;
+    let controller = new AbortController();
+    let retryTimer = null;
+    let terminalSeen = false;
 
-    async function load() {
+    async function readStream() {
+      const token = getToken();
+      let res;
       try {
-        const data = await api(`/api/orders/${encodeURIComponent(orderId)}`);
-        if (!alive) return;
-        setOrder(data);
-        setError('');
+        res = await fetch(`${API_URL}/api/orders/${encodeURIComponent(orderId)}/stream`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: controller.signal,
+        });
       } catch (err) {
-        if (!alive) return;
-        if (err.status !== 401) setError(err.message);
-      } finally {
-        if (alive) setLoading(false);
+        if (!alive || err?.name === 'AbortError') return;
+        retryTimer = window.setTimeout(connect, 3000);
+        return;
+      }
+
+      if (!alive) return;
+      if (res.status === 401) {
+        window.dispatchEvent(new Event('twiggy:unauthorized'));
+        return;
+      }
+      if (!res.ok || !res.body) {
+        setLoading(false);
+        setError(res.status === 404 ? 'Order not found' : 'Could not load this order');
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        while (alive) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let idx;
+          while ((idx = buffer.indexOf('\n\n')) !== -1) {
+            const raw = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            for (const line of raw.split('\n')) {
+              if (!line.startsWith('data:')) continue;
+              const payload = line.slice(5).trim();
+              if (!payload) continue;
+              let ev;
+              try {
+                ev = JSON.parse(payload);
+              } catch {
+                continue;
+              }
+              if (ev.type === 'status' && ev.order) {
+                setOrder(ev.order);
+                setLoading(false);
+                setError('');
+                window.dispatchEvent(
+                  new CustomEvent('twiggy:order-status', { detail: ev.order })
+                );
+                if (!ACTIVE.has(ev.order.status)) {
+                  terminalSeen = true;
+                  if (refreshOrders) refreshOrders();
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // Aborted or network drop; handled below.
+      }
+      if (alive && !terminalSeen) {
+        retryTimer = window.setTimeout(connect, 2000);
       }
     }
 
-    load();
-
-    if (!terminal) {
-      const timer = window.setInterval(load, 8000);
-      return () => {
-        alive = false;
-        window.clearInterval(timer);
-      };
+    function connect() {
+      if (!alive) return;
+      controller = new AbortController();
+      readStream();
     }
+
+    connect();
 
     return () => {
       alive = false;
+      if (retryTimer) window.clearTimeout(retryTimer);
+      controller.abort();
     };
-  }, [orderId, terminal, reloadKey]);
+  }, [orderId, reloadKey, refreshOrders]);
 
   function refreshAll() {
     setReloadKey((k) => k + 1);
@@ -399,7 +459,7 @@ export default function OrderTrackerTab({
                 {!terminal && (
                   <p className="inline-flex items-center gap-1.5 text-xs text-stone-400">
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                    Live • refreshes every 8s
+                    Live • pushed in real time
                   </p>
                 )}
               </div>

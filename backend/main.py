@@ -1,9 +1,12 @@
+import asyncio
+import json
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional, List
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import auth
@@ -11,7 +14,7 @@ import commerce
 from db import init_db
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_server import mcp, current_mcp_user
-from agent import run_agent_turn
+from agent import run_agent_turn, iter_agent_turn
 
 # Create the MCP Streamable HTTP ASGI application.
 # The MCP SDK auto-enables a localhost-only Host allowlist, which rejects a public
@@ -303,6 +306,73 @@ def chat_endpoint(req: ChatRequest, user: dict = Depends(auth.require_user)):
             status_code=503,
             detail="Our AI provider is temporarily rate-limited. Please retry in a few minutes.",
         ) from e
+
+STREAM_HEADERS = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
+
+
+def _sse(payload: dict) -> str:
+    return "data: " + json.dumps(payload, default=str) + "\n\n"
+
+
+@app.post("/api/chat/stream")
+def chat_stream_endpoint(req: ChatRequest, user: dict = Depends(auth.require_user)):
+    """Streaming version of /api/chat (G1). Server-Sent Events:
+    token -> streamed reply text; tool -> tool call result; done -> final reply + cart; error -> message."""
+    history_dicts = [{"role": m.role, "content": m.content} for m in req.history]
+
+    def event_gen():
+        try:
+            for event in iter_agent_turn(
+                user=user,
+                conversation_history=history_dicts,
+                user_message=req.message,
+            ):
+                yield _sse(event)
+        except RuntimeError:
+            yield _sse({
+                "type": "error",
+                "error": "Our AI provider is temporarily rate-limited. Please retry in a few minutes.",
+            })
+        except Exception:
+            yield _sse({"type": "error", "error": "The assistant could not finish that reply. Please try again."})
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream", headers=STREAM_HEADERS)
+
+
+@app.get("/api/orders/{order_id}/stream")
+async def stream_order_endpoint(order_id: str, request: Request, user: dict = Depends(auth.require_user)):
+    """Live order tracking over Server-Sent Events (G3). Pushes a 'status' event whenever
+    the simulated order status changes, and closes once the order is DELIVERED or CANCELLED."""
+    # Ownership check before the stream starts (404 for another user's order).
+    commerce.track_order(user=user, order_id=order_id)
+
+    async def event_gen():
+        last_status = None
+        deadline = time.monotonic() + 360
+        while True:
+            if await request.is_disconnected():
+                break
+            try:
+                data = commerce.track_order(user=user, order_id=order_id)
+            except Exception:
+                break
+            if data["status"] != last_status:
+                last_status = data["status"]
+                yield _sse({"type": "status", "order": data})
+                if last_status in ("DELIVERED", "CANCELLED"):
+                    break
+            if time.monotonic() > deadline:
+                break
+            yield ": keep-alive\n\n"
+            await asyncio.sleep(2)
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream", headers=STREAM_HEADERS)
+
 
 # ===================== HEALTH CHECK =====================
 

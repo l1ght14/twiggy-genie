@@ -89,3 +89,76 @@ export async function api(path, { method = 'GET', body, auth = true } = {}) {
 
   return data;
 }
+
+/**
+ * POST that reads a Server-Sent Events (text/event-stream) response.
+ * Calls onEvent for every parsed JSON `data:` line and resolves with the last one.
+ */
+export async function apiStream(path, { body, onEvent, signal } = {}) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let res;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method: 'POST',
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new ApiError(
+      'Cannot reach the server. Check that the backend is running and VITE_API_URL is correct.',
+      0
+    );
+  }
+
+  if (!res.ok) {
+    const text = await res.text();
+    let data = null;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = text;
+      }
+    }
+    if (res.status === 401 && token) {
+      window.dispatchEvent(new Event('twiggy:unauthorized'));
+    }
+    throw new ApiError(readDetail(data, res.status), res.status);
+  }
+  if (!res.body) throw new ApiError('Streaming is not supported by this browser.', 0);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let last = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf('\n\n')) !== -1) {
+      const raw = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      for (const line of raw.split('\n')) {
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const ev = JSON.parse(payload);
+          last = ev;
+          if (onEvent) onEvent(ev);
+        } catch {
+          // Ignore malformed keep-alive lines.
+        }
+      }
+    }
+  }
+  return last;
+}

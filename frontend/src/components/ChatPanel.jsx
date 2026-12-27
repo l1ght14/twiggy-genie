@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, apiStream } from '../api';
 import { useToast } from './Toast.jsx';
 import { Lamp, Sparkles, Send, Wrench, ChevronDown, AlertTriangle } from './icons.jsx';
 import { prettyJson } from '../format.js';
@@ -95,7 +95,16 @@ function TypingDots() {
   );
 }
 
-export default function ChatPanel({ user, onCartUpdate }) {
+const LIVE_STATUS_LABELS = {
+  PLACED: 'Placed',
+  ACCEPTED: 'Accepted',
+  PREPARING: 'Preparing',
+  OUT_FOR_DELIVERY: 'Out for delivery',
+  DELIVERED: 'Delivered',
+  CANCELLED: 'Cancelled',
+};
+
+export default function ChatPanel({ user, onCartUpdate, liveOrder }) {
   const toast = useToast();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
@@ -115,36 +124,93 @@ export default function ChatPanel({ user, onCartUpdate }) {
       .filter((m) => m.role === 'user' || (m.role === 'assistant' && !m.error))
       .map((m) => ({ role: m.role, content: m.content }));
 
-    setMessages((prev) => [...prev, { id: uid(), role: 'user', content: text }]);
+    const assistantId = uid();
+    setMessages((prev) => [
+      ...prev,
+      { id: uid(), role: 'user', content: text },
+      { id: assistantId, role: 'assistant', content: '', tool_trace: [], streaming: true },
+    ]);
     setInput('');
     setSending(true);
 
+    const patchAssistant = (patch) => {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId ? { ...m, ...(typeof patch === 'function' ? patch(m) : patch) } : m
+        )
+      );
+    };
+
+    let gotAny = false;
     try {
-      const res = await api('/api/chat', {
-        method: 'POST',
+      // Streamed reply (G1): token events append live text, tool events appear as they run.
+      await apiStream('/api/chat/stream', {
         body: { message: text, history },
-      });
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: uid(),
-          role: 'assistant',
-          content: res?.reply || '(No reply)',
-          tool_trace: res?.tool_trace || [],
+        onEvent: (ev) => {
+          gotAny = true;
+          if (ev.type === 'token') {
+            patchAssistant((m) => ({ content: (m.content || '') + ev.text }));
+          } else if (ev.type === 'replace') {
+            patchAssistant({ content: ev.text || '' });
+          } else if (ev.type === 'tool') {
+            patchAssistant((m) => ({
+              tool_trace: [
+                ...(m.tool_trace || []),
+                { tool: ev.tool, args: ev.args, output: ev.output, error: ev.error },
+              ],
+            }));
+          } else if (ev.type === 'done') {
+            patchAssistant({
+              content: ev.reply || '(No reply)',
+              tool_trace: ev.tool_trace || [],
+              streaming: false,
+            });
+            if (ev.cart) onCartUpdate(ev.cart);
+          } else if (ev.type === 'error') {
+            patchAssistant({
+              error: true,
+              content: `Sorry, I could not complete that. ${ev.error}`,
+              streaming: false,
+            });
+            toast(ev.error, 'error');
+          }
         },
-      ]);
-      if (res?.cart) onCartUpdate(res.cart);
+      });
+      patchAssistant({ streaming: false });
     } catch (err) {
-      if (err.status !== 401) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: uid(),
-            role: 'assistant',
-            error: true,
-            content: `Sorry, I could not complete that. ${err.message}`,
-          },
-        ]);
+      if (err.status === 401) {
+        patchAssistant({ streaming: false });
+      } else if (!gotAny) {
+        // Stream endpoint unavailable (old backend/proxy): fall back to the JSON endpoint.
+        try {
+          const res = await api('/api/chat', {
+            method: 'POST',
+            body: { message: text, history },
+          });
+          patchAssistant({
+            content: res?.reply || '(No reply)',
+            tool_trace: res?.tool_trace || [],
+            streaming: false,
+          });
+          if (res?.cart) onCartUpdate(res.cart);
+        } catch (err2) {
+          if (err2.status !== 401) {
+            patchAssistant({
+              error: true,
+              content: `Sorry, I could not complete that. ${err2.message}`,
+              streaming: false,
+            });
+            toast(err2.message, 'error');
+          } else {
+            patchAssistant({ streaming: false });
+          }
+        }
+      } else {
+        patchAssistant({
+          error: true,
+          content: `Sorry, I could not complete that. ${err.message}`,
+          streaming: false,
+        });
         toast(err.message, 'error');
       }
     } finally {
@@ -275,6 +341,17 @@ export default function ChatPanel({ user, onCartUpdate }) {
 
       {/* Composer */}
       <div className="shrink-0 border-t border-stone-200 bg-white px-4 pb-4 pt-3 sm:px-5">
+        {liveOrder && (
+          <div className="mb-2.5 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-900">
+            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" />
+            <span className="truncate">
+              Order {liveOrder.order_id} · {LIVE_STATUS_LABELS[liveOrder.status] || liveOrder.status}
+            </span>
+            <span className="ml-auto hidden shrink-0 text-[10px] font-medium text-amber-700 sm:inline">
+              live
+            </span>
+          </div>
+        )}
         {messages.length > 0 && (
           <div className="mb-2.5 flex flex-wrap gap-1.5">
             {QUICK_PROMPTS.map((p) => (

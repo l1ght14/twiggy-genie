@@ -180,6 +180,29 @@ TOOLS_SCHEMA = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "remember_preference",
+            "description": "Save a lasting taste preference for this user (e.g. spice='mild', favorite='paneer biryani'). Never overrides diet or allergens.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string"},
+                    "value": {"type": "string"},
+                },
+                "required": ["key", "value"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_preferences",
+            "description": "Read this user's saved taste preferences.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
 ]
 
 
@@ -189,6 +212,15 @@ def build_system_prompt(user: dict) -> str:
     allergen_str = ", ".join(allergens) if allergens else "None"
     city = user.get("city", "Bengaluru")
     budget = user.get("budget", 500)
+    prefs = commerce.get_preferences(user)
+    prefs_str = ", ".join(f"{k}: {v}" for k, v in prefs.items()) if prefs else "None yet"
+    order_memory = commerce.get_order_memory(user)
+    usual_str = "None yet"
+    if order_memory.get("favorite_restaurant"):
+        usual_items = ", ".join(order_memory.get("usual_items") or [])
+        usual_str = f"Your usual from {order_memory['favorite_restaurant']}"
+        if usual_items:
+            usual_str += f" ({usual_items})"
 
     return f"""You are Genie, the intelligent food concierge for Twiggy food delivery in {city}.
 
@@ -197,6 +229,8 @@ CURRENT USER PROFILE:
 - Dietary Preference: {diet.upper()} (veg = no meat/fish/egg; jain = jain-friendly only; eggetarian = veg + egg; nonveg = all)
 - Allergens: {allergen_str} (NEVER suggest or add dishes containing these!)
 - Default Budget: ₹{budget}
+- Saved Preferences (memory): {prefs_str}
+- Past Orders Memory: {usual_str}
 
 CORE OPERATIONAL RULES:
 1. DIET & ALLERGEN SAFETY: Never suggest or add items that violate user's diet or allergens. If the user asks for a dish or cuisine (e.g. "chinese food, I am allergic to soy" or "prawn curry") where no safe options exist after checking `search_restaurants`/`get_menu`, politely refuse, mention the allergen conflict clearly, and suggest a safe alternative cuisine/dish. For example, "egg fried rice please" with an egg allergy MUST get an explicit refusal naming egg before offering any alternative.
@@ -222,6 +256,10 @@ CORE OPERATIONAL RULES:
  8. STATED PRICE CEILINGS:
     - If the user sets a maximum total (e.g. "₹300"), the FINAL cart total INCLUDING delivery fee must stay at or below it.
     - Check `view_cart`/`preview_order` after adding, and swap or remove items if the total exceeds the ceiling.
+ 9. PREFERENCE MEMORY (G2):
+    - Saved Preferences and Past Orders Memory are shown in CURRENT USER PROFILE. For vague requests like "my usual" or "same as last time", use that saved data: suggest the usual items from the favourite restaurant (call `search_restaurants`/`get_menu` to get current dish IDs, then `add_to_cart`).
+    - Call `remember_preference` when the user asks you to remember a taste (spice, favourite dish, cuisine), and `get_preferences` to read them.
+    - Saved preferences and past orders NEVER override diet, allergen, closed-restaurant, or budget guardrails.
 """
 
 
@@ -291,6 +329,12 @@ def execute_tool(user: dict, tool_name: str, args: Dict[str, Any], max_total: in
 
         elif tool_name == "cancel_order":
             return commerce.cancel_order(user=user, order_id=args["order_id"]), False
+
+        elif tool_name == "remember_preference":
+            return commerce.remember_preference(user, args.get("key", ""), args.get("value", "")), False
+
+        elif tool_name == "get_preferences":
+            return {"preferences": commerce.get_preferences(user)}, False
 
         else:
             return {"error": f"Unknown tool: {tool_name}"}, True
@@ -497,6 +541,194 @@ def run_agent_turn(
             "I have updated your request. Let me know if you would like to proceed with the order.",
             user_message,
         ),
+        "tool_trace": tool_trace,
+        "cart": commerce.view_cart(user),
+        "llm_calls": llm_calls,
+    }
+
+
+# ===================== STREAMING CHAT (G1) =====================
+
+def _prepare_agent_messages(user: dict, conversation_history, user_message: str):
+    system_prompt = build_system_prompt(user)
+    ceiling = extract_price_ceiling(user_message)
+    if ceiling is None:
+        for msg in reversed(conversation_history):
+            if msg.get("role") == "user":
+                ceiling = extract_price_ceiling(msg.get("content", ""))
+                if ceiling is not None:
+                    break
+    messages = [{"role": "system", "content": system_prompt}]
+    for msg in conversation_history:
+        messages.append({"role": msg["role"], "content": msg["content"]})
+    messages.append({"role": "user", "content": user_message})
+    return messages, ceiling
+
+
+def _stream_completion_candidates():
+    if groq_client:
+        for model_id in GROQ_MODELS:
+            yield groq_client, model_id, True, {"provider": "groq", "model": model_id}
+    if gemini_client:
+        yield gemini_client, GEMINI_MODEL, False, {"provider": "gemini", "model": GEMINI_MODEL}
+
+
+def _stream_llm_with_fallback(messages: list):
+    """Generator that streams one LLM turn. Yields {"type": "token", "text": ...} events.
+    Returns (assistant_message_dict, meta, usage_dict) via StopIteration.value.
+    Falls back to the next model/provider only while no output has been emitted yet."""
+    last_error = None
+    for client, model_id, is_groq, meta in _stream_completion_candidates():
+        emitted = False
+        try:
+            kwargs = dict(
+                model=model_id,
+                messages=messages,
+                tools=TOOLS_SCHEMA if is_groq else _gemini_safe_tools(TOOLS_SCHEMA),
+                tool_choice="auto",
+                temperature=0.2,
+                stream=True,
+            )
+            stream = client.chat.completions.create(**kwargs)
+            content_parts = []
+            tool_calls: Dict[int, Dict[str, str]] = {}
+            usage_obj = None
+            for chunk in stream:
+                u = getattr(chunk, "usage", None)
+                if u:
+                    usage_obj = u
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                delta = choices[0].delta
+                if delta is None:
+                    continue
+                text = getattr(delta, "content", None)
+                if text:
+                    content_parts.append(text)
+                    emitted = True
+                    yield {"type": "token", "text": text}
+                tc_deltas = getattr(delta, "tool_calls", None)
+                if tc_deltas:
+                    emitted = True
+                    for tc in tc_deltas:
+                        idx = tc.index if tc.index is not None else 0
+                        entry = tool_calls.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                        if tc.id:
+                            entry["id"] = tc.id
+                        fn = getattr(tc, "function", None)
+                        if fn:
+                            if fn.name:
+                                entry["name"] += fn.name
+                            if fn.arguments:
+                                entry["arguments"] += fn.arguments
+
+            content = "".join(content_parts)
+            msg = {"role": "assistant", "content": content or None}
+            if tool_calls:
+                msg["tool_calls"] = [
+                    {
+                        "id": entry["id"] or f"call_{i}",
+                        "type": "function",
+                        "function": {"name": entry["name"], "arguments": entry["arguments"] or "{}"},
+                    }
+                    for i, entry in sorted(tool_calls.items())
+                ]
+            if usage_obj is not None:
+                usage = {
+                    "prompt_tokens": getattr(usage_obj, "prompt_tokens", 0) or 0,
+                    "completion_tokens": getattr(usage_obj, "completion_tokens", 0) or 0,
+                    "total_tokens": getattr(usage_obj, "total_tokens", 0) or 0,
+                }
+            else:
+                prompt_tokens = max(1, len(json.dumps(messages, default=str)) // 4)
+                completion_tokens = max(1, len(json.dumps(msg, default=str)) // 4)
+                usage = {
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                    "total_tokens": prompt_tokens + completion_tokens,
+                }
+            return msg, meta, usage
+        except Exception as e:
+            if emitted:
+                raise RuntimeError(f"LLM stream failed mid-reply: {e}") from e
+            if _is_retryable_llm_error(e) or isinstance(e, GroqRateLimitError):
+                last_error = e
+                continue
+            raise
+
+    if last_error is not None:
+        raise RuntimeError(f"All configured LLM providers failed (last error: {last_error})") from last_error
+    raise RuntimeError("All configured LLM providers hit rate limits.")
+
+
+def iter_agent_turn(user: dict, conversation_history: List[Dict[str, Any]], user_message: str):
+    """Same tool loop as run_agent_turn, but yields SSE-ready events as they happen (G1):
+    {"type": "token", "text": ...} for streamed reply text,
+    {"type": "tool", "tool": ..., "args": ..., "output": ..., "error": ...} after each tool call,
+    {"type": "done", "reply": ..., "tool_trace": [...], "cart": {...}, "llm_calls": [...]} at the end.
+    """
+    messages, ceiling = _prepare_agent_messages(user, conversation_history, user_message)
+    tool_trace = []
+    llm_calls = []
+    max_turns = 6
+
+    for _ in range(max_turns):
+        gen = _stream_llm_with_fallback(messages)
+        result = {"value": None}
+        while True:
+            try:
+                event = next(gen)
+                yield event
+            except StopIteration as stop:
+                result["value"] = stop.value
+                break
+        msg, meta, usage = result["value"]
+        llm_calls.append({**meta, **usage})
+
+        if not msg.get("tool_calls"):
+            streamed_text = msg.get("content") or ""
+            final_reply = ensure_high_value_warning(streamed_text, user_message)
+            if final_reply != streamed_text:
+                if final_reply.startswith(streamed_text):
+                    yield {"type": "token", "text": final_reply[len(streamed_text):]}
+                else:
+                    yield {"type": "replace", "text": final_reply}
+            yield {
+                "type": "done",
+                "reply": final_reply,
+                "tool_trace": tool_trace,
+                "cart": commerce.view_cart(user),
+                "llm_calls": llm_calls,
+            }
+            return
+
+        messages.append(msg)
+        for tc in msg["tool_calls"]:
+            t_name = tc["function"]["name"]
+            try:
+                t_args = json.loads(tc["function"].get("arguments") or "{}")
+            except ValueError:
+                t_args = {}
+            t_result, is_err = execute_tool(user, t_name, t_args, max_total=ceiling)
+            trace_entry = {"tool": t_name, "args": t_args, "output": t_result, "error": is_err}
+            tool_trace.append(trace_entry)
+            yield {"type": "tool", **trace_entry}
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tc["id"],
+                "name": t_name,
+                "content": json.dumps(t_result, default=str),
+            })
+
+    fallback_reply = ensure_high_value_warning(
+        "I have updated your request. Let me know if you would like to proceed with the order.",
+        user_message,
+    )
+    yield {"type": "replace", "text": fallback_reply}
+    yield {
+        "type": "done",
+        "reply": fallback_reply,
         "tool_trace": tool_trace,
         "cart": commerce.view_cart(user),
         "llm_calls": llm_calls,

@@ -739,3 +739,83 @@ def cancel_order(user: dict, order_id: str) -> dict:
         conn.commit()
 
     return {"order_id": order_id, "status": "CANCELLED", "message": "Order successfully cancelled"}
+
+
+# ===================== PREFERENCE MEMORY (G2) =====================
+
+def get_preferences(user: dict) -> dict:
+    """Return the user's saved taste preferences (never overrides safety profile)."""
+    prefs = user.get("preferences")
+    if isinstance(prefs, str):
+        try:
+            prefs = json.loads(prefs)
+        except ValueError:
+            prefs = {}
+    return prefs if isinstance(prefs, dict) else {}
+
+
+def remember_preference(user: dict, key: str, value: str) -> dict:
+    """Persist one preference in users.preferences (JSONB merge, scoped to this user)."""
+    clean_key = str(key or "").strip().lower()[:40]
+    clean_value = str(value or "").strip()[:160]
+    if not clean_key or not clean_value:
+        raise HTTPException(status_code=400, detail="Preference needs both a key and a value")
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """UPDATE users
+                   SET preferences = COALESCE(preferences, '{}'::jsonb) || %s::jsonb
+                   WHERE id = %s
+                   RETURNING preferences""",
+                (json.dumps({clean_key: clean_value}), user["id"]),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return {"preferences": row["preferences"] if row else {}}
+
+
+# ===================== ORDER MEMORY (G2) =====================
+
+def get_order_memory(user: dict) -> dict:
+    """Summarise past (non-cancelled) orders: favourite restaurant and usual dishes."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT o.restaurant_id, r.name as restaurant_name, o.items_json
+                FROM orders o
+                JOIN restaurants r ON r.id = o.restaurant_id
+                WHERE o.user_id = %s AND o.status <> 'CANCELLED'
+                ORDER BY o.created_at DESC
+                LIMIT 20
+                """,
+                (user["id"],),
+            )
+            rows = cur.fetchall()
+
+    if not rows:
+        return {"favorite_restaurant": None, "usual_items": [], "orders_seen": 0}
+
+    restaurant_counts: dict[str, list] = {}
+    item_counts: dict[str, int] = {}
+    for row in rows:
+        rid = row["restaurant_id"]
+        restaurant_counts.setdefault(rid, [row["restaurant_name"], 0])[1] += 1
+        items = row["items_json"]
+        if isinstance(items, str):
+            try:
+                items = json.loads(items)
+            except ValueError:
+                items = []
+        for it in items or []:
+            if isinstance(it, dict) and it.get("name"):
+                item_counts[it["name"]] = item_counts.get(it["name"], 0) + int(it.get("quantity") or 1)
+
+    fav_id, (fav_name, _count) = max(restaurant_counts.items(), key=lambda kv: kv[1][1])
+    usual_items = [name for name, _ in sorted(item_counts.items(), key=lambda kv: kv[1], reverse=True)[:3]]
+    return {
+        "favorite_restaurant": fav_name,
+        "favorite_restaurant_id": fav_id,
+        "usual_items": usual_items,
+        "orders_seen": len(rows),
+    }

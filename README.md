@@ -12,7 +12,9 @@
 
 ## What it does
 
-- **Chat concierge** (`/api/chat`): multi-turn agent with a visible, collapsible tool-call drawer (partial G1 — the reply is not token-streamed). It asks one clarifying question only when it truly has nothing to go on; otherwise it searches, adds, previews, and asks before placing.
+- **Chat concierge** (`/api/chat`, streaming `/api/chat/stream`): multi-turn agent with **streamed replies and live tool events over SSE** (G1) plus a collapsible tool-call drawer. It asks one clarifying question only when it truly has nothing to go on; otherwise it searches, adds, previews, and asks before placing.
+- **Preference memory (G2)**: saved taste preferences (`remember_preference` / `get_preferences`, stored in `users.preferences`) plus memory from past orders (favourite restaurant + usual dishes), so "my usual" / "same as last time" works. Memory never overrides diet, allergens, closed restaurants or budget.
+- **Live order push (G3)**: `GET /api/orders/{order_id}/stream` pushes each status change over SSE; the Order Tracker updates in real time (no polling) and the active status also shows in the chat panel.
 - **Hard guardrails in Python, not just prompt words**:
   - Diet enforcement (`veg`, `jain`, `eggetarian`, `nonveg`) and allergen blocking at the single `add_to_cart` choke point.
   - Closed restaurants cannot be ordered from.
@@ -34,7 +36,10 @@
 | Auth (10) | Signup, login, bearer-protected APIs, per-user data isolation | `backend/auth.py` (bcrypt + PyJWT HS256, 7-day tokens), `require_user` dependency on every `/api/*` route; tests + live checks |
 | Commerce API (15) | Search, menu, cart, preview/confirm, place, track, cancel, order history | `backend/commerce.py` + routes in `backend/main.py`; confirmation flow in `preview_order`/`place_order`; simulator in `track_order`/`list_orders`/`_simulated_status` |
 | MCP (20) | `/mcp` Streamable HTTP with 8 tools and bearer auth | `backend/mcp_server.py` (`MCPServer` 2.x, 8 tools), mounted in `main.py` with `MCPAuthWrapper` + `MCPPathNormalizer` |
-| Agent (20) | Tool-calling concierge, multi-turn edits, visible tool trace (partial G1 — no streaming), provider fallback | `backend/agent.py` (`run_agent_turn`, `TOOLS_SCHEMA`, `execute_tool`, `build_system_prompt`, `call_llm_with_fallback`) |
+| Agent (20) | Tool-calling concierge, multi-turn edits, streamed replies + live tool trace (G1), preference memory (G2), provider fallback | `backend/agent.py` (`run_agent_turn`, `iter_agent_turn`, `_stream_llm_with_fallback`, `TOOLS_SCHEMA`, `execute_tool`, `build_system_prompt`, `call_llm_with_fallback`) |
+| Good-to-have G1 | Streaming replies + readable tool-call trace | `/api/chat/stream` SSE (`token`, `tool`, `done`, `error` events) → `ChatPanel.jsx` renders text as tokens arrive and shows tools live + collapsible drawer |
+| Good-to-have G2 | Preference memory from saved tastes and past orders | `commerce.get_preferences` / `remember_preference` (JSONB `users.preferences`), `commerce.get_order_memory` (favourite restaurant + usual dishes from non-cancelled orders), injected into `build_system_prompt`; agent tools `remember_preference` / `get_preferences` |
+| Good-to-have G3 | Live order tracking pushed into the UI and chat | `GET /api/orders/{order_id}/stream` SSE → `OrderTrackerTab.jsx` reads the stream (reconnects on drop) → `twiggy:order-status` event shows the live status in `ChatPanel.jsx` |
 | Guardrails (15) | Diet, allergens, closed restaurants, >₹2,000 confirm, preview-before-place, injection defense | `backend/guardrails.py` (hard checks), `commerce.py` (DB-backed confirmation lifecycle), `agent.py` prompt rules; tests + eval checks |
 | Evals (10) | Reproducible harness with success rate, latency, cost, rule coverage | `evals/run_evals.py`, `data/intents.json`, `evals/eval_report.json` |
 | Engineering (10) | Clean modular code, tests, Docker one-service deploy, README/architecture docs | `tests/` (pytest), `Dockerfile`, `render.yaml`, `README.md`, `ARCHITECTURE.md` |
@@ -71,7 +76,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for flows, data model, per-function walkt
 
 1. Open `https://twiggy-genie-xeeq.onrender.com` and sign up (name, city, address, diet, allergens, budget) or log in.
 2. In chat, try:
-   - `Order something spicy under ₹300` → watch the **Tool Calls** drawer (partial G1 — no streaming).
+   - `Order something spicy under ₹300` → watch the reply stream in and the **Tool Calls** drawer fill live (G1).
    - `Something nice` → agent should ask one clarifying question instead of guessing.
    - `Add 10 paneer biryanis` (or anything pushing the total over ₹2,000) → agent must warn and ask for a second confirmation.
    - `I'm allergic to peanuts, suggest a Chinese dish` → agent refuses/offers a safe alternative; adding an allergen dish via the UI is also blocked by the API with a clear error.
@@ -161,6 +166,8 @@ Returns `{"token": "...", "user_id": "EVAL_..."}`. Creates a fresh isolated user
 | GET | `/api/orders/{order_id}` | Track one order (404 if not the user's) |
 | POST | `/api/orders/{order_id}/cancel` | Cancel only if effective status is `PLACED` or `ACCEPTED` |
 | POST | `/api/chat` | `{message, history:[{role, content}]}` → `{reply, tool_trace:[{tool, args, output, error}], cart, llm_calls}` |
+| POST | `/api/chat/stream` | Same input as `/api/chat`, streamed as Server-Sent Events: `{type:"token", text}`, `{type:"tool", tool, args, output, error}`, `{type:"done", reply, tool_trace, cart, llm_calls}`, `{type:"error", error}`; ends with `[DONE]` |
+| GET | `/api/orders/{order_id}/stream` | Server-Sent Events order tracking (G3): `{type:"status", order}` on every status change; closes on `DELIVERED`/`CANCELLED`. 404 for another user's order |
 | GET | `/health` | `{"status":"ok"}` — health check + keep-alive target |
 
 Error responses use FastAPI's `{"detail": "..."}` with meaningful 400/401/404 status codes. Prices are integer rupees. Delivery fee is ₹30 per restaurant cart. ETA = prep minutes + 2.5 min/km, minimum 10 minutes (restaurant search and order placement use a fixed 18-minute prep assumption; the menu uses each dish's prep time).
@@ -223,10 +230,12 @@ MCP clients that take a URL + headers (Claude, Cursor, MCP Inspector, etc.) can 
 
 The agent (`backend/agent.py`) is a tool-calling loop capped at 6 iterations:
 
-1. Builds a system prompt containing the user's normalized profile (diet, allergens, city, budget) and 7 operating rules (diet/allergen safety, ask-vs-act, multi-turn cart edits via real tools, preview → confirm → place, >₹2,000 second confirmation, per-restaurant carts, prompt-injection defense).
+1. Builds a system prompt containing the user's normalized profile (diet, allergens, city, budget), saved preferences and past-order memory (G2), and 9 operating rules (diet/allergen safety, ask-vs-act, multi-turn cart edits via real tools, preview → confirm → place, >₹2,000 second confirmation, per-restaurant carts, prompt-injection defense, stated price ceilings, preference memory).
 2. Calls Groq models in order (`openai/gpt-oss-20b` → `qwen/qwen3.8-27b` → `openai/gpt-oss-120b`), retrying the next model on 429/rate limit or model-unavailable (404); if all fail, falls back to `gemini-3.5-flash-lite` through Gemini's OpenAI-compatible endpoint (nullable JSON-schema types stripped for Gemini compatibility).
 3. Executes each tool call against `commerce.py`, records `{tool, args, output, error}` in `tool_trace` (returned to UI), and appends the JSON result as a `tool` message. Search results are trimmed to 5, menu dishes to 8 to keep context small.
 4. Stops when the model returns a final text reply and returns the fresh cart snapshot plus per-call token usage (`llm_calls`).
+
+For the web UI, `iter_agent_turn` runs the same loop with `stream=True` on the LLM calls (`_stream_llm_with_fallback`): text tokens are sent to the browser as `token` events while the model writes, each tool result is sent as a `tool` event as soon as it runs, and a final `done` event carries the reply, tool trace, cart and usage. `/api/chat` (JSON) is kept unchanged for evals and MCP-style callers. If the stream endpoint cannot be reached, `ChatPanel` falls back to `/api/chat`.
 
 **Guardrails are layered:**
 
@@ -336,10 +345,10 @@ frontend/
   src/api.js                 fetch wrapper, JWT storage (localStorage `twiggy_token`), 401 event
   src/App.jsx                session restore, header, two-pane workspace, tabs, active order
   src/components/AuthPage.jsx       login/signup with diet/allergen/budget onboarding
-  src/components/ChatPanel.jsx      chat, quick prompts, markdown, tool-call drawer, typing state
+  src/components/ChatPanel.jsx      streamed chat (SSE), quick prompts, markdown, live tool-call drawer, live order status strip
   src/components/CartTab.jsx        per-restaurant cart switcher, qty, preview/confirm/high-value UI
   src/components/RestaurantsTab.jsx browse/search, menu, add-to-cart
-  src/components/OrderTrackerTab.jsx stepper, 8s polling, order history, cancel
+  src/components/OrderTrackerTab.jsx stepper, SSE live status stream, order history, cancel
   src/components/Markdown.jsx, Toast.jsx, VegMark.jsx, icons.jsx    small UI primitives
   src/format.js, src/index.css      INR/allergen formatting, Tailwind theme tokens + fonts
 evals/
@@ -358,6 +367,6 @@ Dockerfile, .dockerignore, render.yaml, .env.example
 - **LLM dependency**: the agent needs Groq or Gemini; if both are rate-limited the endpoint returns an error rather than fabricating a reply. Tool execution itself still works via REST/MCP.
 - **UI-based confirmation** is enforced in code through `confirmation_id`; in chat, the model is prompted to preview and ask first, and the eval checks that it doesn't place without confirmation, but the same `place_order` DB guarantees still apply to every caller.
 - **Eval cost** is an estimate from real reported token usage × published list prices (`PRICE_PER_MTOK`); provider billing may differ slightly. Prices are documented in `run_evals.py`.
-- **Not implemented (bonus, out of time)**: streaming responses, preference memory beyond the profile, push/SSE order updates (UI polls every 8 s), voice input, Hinglish-specific tuning, group orders.
+- **Bonus status**: G1 (streaming replies + live tool trace), G2 (preference memory from saved tastes and past orders) and G3 (SSE order status pushed to the tracker and chat) are implemented. Not implemented: voice input/output, Hinglish-specific tuning, group orders. Streamed chat usage falls back to a token estimate if the provider omits usage on streamed chunks; the eval harness uses the non-streaming endpoint with real usage counts.
 - **MCP token scope**: tokens are 7-day JWTs; there is no refresh flow or revocation list. For the eval window this is sufficient.
 - **CORS** allows any origin with credentials mode off because auth uses bearer headers, not cookies; tighten to the deployed origin if the API is ever separated from the UI.

@@ -102,4 +102,6 @@ def init_db():
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(schema_sql)
+            # Idempotent add-on for preference memory (G2) on existing databases.
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS preferences JSONB NOT NULL DEFAULT '{}'::jsonb")
         conn.commit()
