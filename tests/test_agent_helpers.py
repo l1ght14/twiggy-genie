@@ -3,7 +3,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 
-from agent import ensure_high_value_warning, requests_large_quantity, _is_retryable_llm_error
+from agent import (
+    ensure_high_value_warning,
+    extract_price_ceiling,
+    requests_large_quantity,
+    _is_retryable_llm_error,
+)
 
 
 def test_retryable_llm_errors():
@@ -30,3 +35,11 @@ def test_ensure_high_value_warning():
     assert ensure_high_value_warning(already, big) == already
     small = "order 2 paneer biryanis"
     assert ensure_high_value_warning("Added 2 biryanis.", small) == "Added 2 biryanis."
+
+
+def test_extract_price_ceiling():
+    assert extract_price_ceiling("order something spicy under 300 that arrives in 30 minutes") == 300
+    assert extract_price_ceiling("vegetarian dinner without dairy under ₹350") == 350
+    assert extract_price_ceiling("a dessert below Rs. 150") == 150
+    assert extract_price_ceiling("arrives within 30 minutes") is None
+    assert extract_price_ceiling("chicken biryani for two") is None

@@ -3,6 +3,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 
 from fastapi.testclient import TestClient
+from fastapi import HTTPException
+import pytest
+import commerce
 from main import app
 from db import init_db
 
@@ -88,3 +91,20 @@ def test_eval_token_and_commerce_flow():
     res = client.post(f"/api/orders/{order_id}/cancel", headers=headers)
     assert res.status_code == 200
     assert res.json()["status"] == "CANCELLED"
+
+
+def test_add_to_cart_enforces_stated_price_ceiling():
+    init_db()
+    token = client.post(
+        "/api/eval/token",
+        json={"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500},
+    ).json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    from auth import get_user_from_bearer  # noqa: PLC0415
+
+    user = get_user_from_bearer(headers["Authorization"])
+    rest_id = next(r["id"] for r in client.get("/api/restaurants", headers=headers).json() if r["is_open"])
+    dish = client.get(f"/api/restaurants/{rest_id}/menu", headers=headers).json()["dishes"][0]
+    with pytest.raises(HTTPException) as exc:
+        commerce.add_to_cart(user=user, dish_id=dish["id"], quantity=1, max_total=1)
+    assert "exceeds your" in str(exc.value.detail)

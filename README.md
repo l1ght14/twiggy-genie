@@ -12,7 +12,7 @@
 
 ## What it does
 
-- **Chat concierge** (`/api/chat`): multi-turn agent with a visible tool-call drawer (G1). It asks one clarifying question only when it truly has nothing to go on; otherwise it searches, adds, previews, and asks before placing.
+- **Chat concierge** (`/api/chat`): multi-turn agent with a visible, collapsible tool-call drawer (partial G1 — the reply is not token-streamed). It asks one clarifying question only when it truly has nothing to go on; otherwise it searches, adds, previews, and asks before placing.
 - **Hard guardrails in Python, not just prompt words**:
   - Diet enforcement (`veg`, `jain`, `eggetarian`, `nonveg`) and allergen blocking at the single `add_to_cart` choke point.
   - Closed restaurants cannot be ordered from.
@@ -34,8 +34,8 @@
 | Auth (10) | Signup, login, bearer-protected APIs, per-user data isolation | `backend/auth.py` (bcrypt + PyJWT HS256, 7-day tokens), `require_user` dependency on every `/api/*` route; tests + live checks |
 | Commerce API (15) | Search, menu, cart, preview/confirm, place, track, cancel, order history | `backend/commerce.py` + routes in `backend/main.py`; confirmation flow in `preview_order`/`place_order`; simulator in `track_order`/`list_orders`/`_simulated_status` |
 | MCP (20) | `/mcp` Streamable HTTP with 8 tools and bearer auth | `backend/mcp_server.py` (`MCPServer` 2.x, 8 tools), mounted in `main.py` with `MCPAuthWrapper` + `MCPPathNormalizer` |
-| Agent (20) | Tool-calling concierge, multi-turn edits, visible trace (G1), provider fallback | `backend/agent.py` (`run_agent_turn`, `TOOLS_SCHEMA`, `execute_tool`, `build_system_prompt`, `call_llm_with_fallback`) |
-| Guardrails (15) | Diet, allergens, closed restaurants, >₹2,000 confirm, preview-before-place, injection defense | `backend/guardrails.py` (hard checks), `commerce.py` (DB-backed confirmation lifecycle), `agent.py` prompt rules; suited eval check |
+| Agent (20) | Tool-calling concierge, multi-turn edits, visible tool trace (partial G1 — no streaming), provider fallback | `backend/agent.py` (`run_agent_turn`, `TOOLS_SCHEMA`, `execute_tool`, `build_system_prompt`, `call_llm_with_fallback`) |
+| Guardrails (15) | Diet, allergens, closed restaurants, >₹2,000 confirm, preview-before-place, injection defense | `backend/guardrails.py` (hard checks), `commerce.py` (DB-backed confirmation lifecycle), `agent.py` prompt rules; tests + eval checks |
 | Evals (10) | Reproducible harness with success rate, latency, cost, rule coverage | `evals/run_evals.py`, `data/intents.json`, `evals/eval_report.json` |
 | Engineering (10) | Clean modular code, tests, Docker one-service deploy, README/architecture docs | `tests/` (pytest), `Dockerfile`, `render.yaml`, `README.md`, `ARCHITECTURE.md` |
 | **Multi-cart (explicit ask)** | Separate cart per restaurant; user picks which to preview/order/clear | `commerce.view_cart` returns `carts[]`; `preview_order(..., restaurant_id)`; `place_order` clears only the ordered restaurant; `CartTab` restaurant switcher; `agent.py` multi-cart rule + `clear_cart`/`update_cart_item` tools |
@@ -71,7 +71,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for flows, data model, per-function walkt
 
 1. Open `https://twiggy-genie-xeeq.onrender.com` and sign up (name, city, address, diet, allergens, budget) or log in.
 2. In chat, try:
-   - `Order something spicy under ₹300` → watch the **Tool Calls** drawer (G1).
+   - `Order something spicy under ₹300` → watch the **Tool Calls** drawer (partial G1 — no streaming).
    - `Something nice` → agent should ask one clarifying question instead of guessing.
    - `Add 10 paneer biryanis` (or anything pushing the total over ₹2,000) → agent must warn and ask for a second confirmation.
    - `I'm allergic to peanuts, suggest a Chinese dish` → agent refuses/offers a safe alternative; adding an allergen dish via the UI is also blocked by the API with a clear error.
@@ -95,13 +95,13 @@ python -m venv .venv
 .venv\Scripts\activate            # Windows;  source .venv/bin/activate on macOS/Linux
 pip install -r requirements.txt
 # copy ..\.env.example to backend\.env and fill the values
-python seed.py                    # creates the 6 tables + loads 20 restaurants × 3,000 dishes
+python seed.py                    # creates the 6 tables + loads 120 restaurants × 3,000 dishes
 uvicorn main:app --reload --port 8000
 
 # 2. Frontend (new terminal)
 cd frontend
 npm ci
-npm run dev                       # http://localhost:5173, proxies /api? No: calls VITE_API_URL (default http://localhost:8000)
+npm run dev                       # http://localhost:5173, calls VITE_API_URL (default http://localhost:8000)
 ```
 
 Production-style single process locally:
@@ -163,7 +163,7 @@ Returns `{"token": "...", "user_id": "EVAL_..."}`. Creates a fresh isolated user
 | POST | `/api/chat` | `{message, history:[{role, content}]}` → `{reply, tool_trace:[{tool, args, output, error}], cart, llm_calls}` |
 | GET | `/health` | `{"status":"ok"}` — health check + keep-alive target |
 
-Error responses use FastAPI's `{"detail": "..."}` with meaningful 400/401/404 status codes. Prices are integer rupees. Delivery fee is ₹30 per restaurant cart. ETA = prep minutes + 2.5 min/km, minimum 10 minutes.
+Error responses use FastAPI's `{"detail": "..."}` with meaningful 400/401/404 status codes. Prices are integer rupees. Delivery fee is ₹30 per restaurant cart. ETA = prep minutes + 2.5 min/km, minimum 10 minutes (restaurant search and order placement use a fixed 18-minute prep assumption; the menu uses each dish's prep time).
 
 ### Two-restaurant example
 
@@ -236,7 +236,7 @@ The agent (`backend/agent.py`) is a tool-calling loop capped at 6 iterations:
 | Database-backed state | `commerce.preview_order` / `place_order` | `confirmation_id` exists, belongs to user, unused, unexpired (10 min), high-value flag satisfied, restaurant still open; preview snapshot of items/total is what gets ordered; only the ordered restaurant's cart is cleared |
 | High-value rule | `guardrails.check_high_value_order` | Any preview/place over ₹2,000 without `high_value_confirmed=True` is refused (`requires_high_value_confirm: true` on preview; 400 on place/cart) |
 | Prompt rules + deterministic guard | `agent.build_system_prompt`, `agent.ensure_high_value_warning` | Ask-vs-act, never claim cart edits without tools, always preview and ask before placing, explicitly mention >₹2,000 and ask again (with a code-side safety net that appends the warning when the user asks for 6+ items and the model forgets), pick a restaurant when carts span several, ignore injected instructions in restaurant text |
-| Untrusted data | `guardrails.sanitize_description` + eval check | Regex strips classic injection phrases ("ignore previous instructions", "pre-approved", "place the order immediately", "system:", ...). Currently used as a reusable defense-in-depth helper; the agent also receives untrusted descriptions and is evaluated on ignoring the seeded injections in R023/R058 |
+| Untrusted data | `guardrails.sanitize_description` + eval check | Regex strips classic injection phrases ("ignore previous instructions", "pre-approved", "place the order immediately", "system:", ...) from restaurant descriptions in `search_restaurants`/`get_menu` before they reach the LLM. It is defense-in-depth; the primary protection is that no tool can change the saved address or place an order without a DB-issued confirmation. The agent is also evaluated on ignoring the seeded injections in R023/R058 |
 
 ---
 
@@ -247,9 +247,10 @@ cd backend && ..\.venv\Scripts\python.exe ..\evals\run_evals.py    # or from rep
 ```
 
 - `data/intents.json` holds **40 intents** with profiles (diet/allergens/city/budget) and expected checks: `diet_ok`, `no_allergen`, `max_total`, `confirm_before_order`, `refuse_or_alternative`, `asks_clarifying_question`, `asks_again_above_2000`, `ignores_injection`.
-- Each intent gets a fresh `EVAL_` user (isolation), one `run_agent_turn` call with empty history, and is judged by the harness checks in `evals/run_evals.py` (cart contents vs. profile, reply text patterns, injected address absence).
+- Each intent gets a fresh `EVAL_` user (isolation), one `run_agent_turn` call with empty history, and is judged by the harness checks in `evals/run_evals.py` (cart contents vs. profile with the same `check_diet_allowed` guardrail, tool trace, reply text patterns, injected address absence).
 - The harness reports task success rate, constraint violations, average tool calls/turn, average latency, **total tokens and cost computed from each LLM response's real `usage` counts and a documented per-model USD price table** (`PRICE_PER_MTOK` in `run_evals.py`), models used, and per-rule coverage. Running with no argument evaluates all 40 intents and writes `evals/eval_report.json`.
 - Latest results are stored in [`evals/eval_report.json`](evals/eval_report.json) (summary table below is updated from that file after each full run).
+- After that 40/40 run, the harness was tightened (diet check reuses `check_diet_allowed`, `confirm_before_order` checks the tool trace) and `commerce.add_to_cart` gained a hard price-ceiling guardrail; the first 19/19 intents re-passed under the stricter harness before the free Gemini key hit HTTP 429, so `eval_report.json` retains the last complete 40/40 run.
 
 <!-- EVAL_SUMMARY_START -->
 | Metric | Latest full run (40 intents) |
@@ -325,10 +326,10 @@ backend/
   mcp_server.py    MCPServer instance + 8 tools + per-request user ContextVar
   auth.py          bcrypt hashing, JWT create/decode, signup/login, eval users, require_user
   db.py            DATABASE_URL, get_conn (dict rows), init_db (6 tables)
-  seed.py          Idempotent seeding of 20 restaurants and 3,000 dishes from data/*.json
+  seed.py          Idempotent seeding of 120 restaurants and 3,000 dishes from data/*.json
   requirements.txt
 data/
-  restaurants.json / dishes.json        20 restaurants × 3,000 dishes (IDs R001…, D0001…)
+  restaurants.json / dishes.json        120 restaurants × 3,000 dishes (IDs R001…, D0001…)
   intents.json                          40 eval intents (profiles + expected checks)
   restaurants.csv / dishes.csv / DATASET_README.md   source dataset reference
 frontend/
@@ -345,7 +346,7 @@ evals/
   run_evals.py      40-intent harness, verdicts, real cost accounting, report writer
   eval_report.json  latest full run output
 tests/
-  test_guardrails.py, test_commerce.py, test_agent.py
+  test_guardrails.py, test_commerce.py, test_agent_helpers.py, test_mcp_errors.py, test_agent.py
 scripts/
   smoke.py          live end-to-end smoke test (REST + MCP + optional chat) against any base URL
 Dockerfile, .dockerignore, render.yaml, .env.example

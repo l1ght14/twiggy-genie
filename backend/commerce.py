@@ -190,7 +190,7 @@ def get_menu(
 
 # ===================== CART =====================
 
-def add_to_cart(user: dict, dish_id: str, quantity: int = 1) -> dict:
+def add_to_cart(user: dict, dish_id: str, quantity: int = 1, max_total: Optional[int] = None) -> dict:
     """Add item to user's cart after validating ALL code guardrails."""
     if quantity <= 0:
         raise HTTPException(status_code=400, detail="Quantity must be at least 1")
@@ -200,7 +200,7 @@ def add_to_cart(user: dict, dish_id: str, quantity: int = 1) -> dict:
             # 1. Fetch dish and parent restaurant
             cur.execute(
                 """
-                SELECT d.*, r.name as restaurant_name, r.is_open, r.city as rest_city
+                SELECT d.*, r.id as restaurant_id, r.name as restaurant_name, r.is_open, r.city as rest_city
                 FROM dishes d
                 JOIN restaurants r ON d.restaurant_id = r.id
                 WHERE d.id = %s
@@ -219,6 +219,26 @@ def add_to_cart(user: dict, dish_id: str, quantity: int = 1) -> dict:
             ok, msg = validate_add_to_cart(user, restaurant, dish)
             if not ok:
                 raise HTTPException(status_code=400, detail=msg)
+
+            # 2b. Hard ceiling for a user-stated budget (incl. ₹30 per-restaurant delivery fee)
+            if max_total is not None:
+                cur.execute(
+                    """SELECT c.quantity, d.price, d.restaurant_id
+                       FROM cart_items c JOIN dishes d ON c.dish_id = d.id
+                       WHERE c.user_id = %s""",
+                    (user["id"],),
+                )
+                by_rest: dict[str, int] = {}
+                for cr in cur.fetchall():
+                    by_rest[cr["restaurant_id"]] = by_rest.get(cr["restaurant_id"], 0) + cr["price"] * cr["quantity"]
+                rid = dish["restaurant_id"]
+                by_rest[rid] = by_rest.get(rid, 0) + dish["price"] * quantity
+                projected = sum(by_rest.values()) + 30 * len(by_rest)
+                if projected > max_total:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Blocked: total ₹{projected} exceeds your ₹{max_total} budget. Choose a cheaper dish or smaller quantity.",
+                    )
 
             # 3. Insert or increment quantity. Each restaurant keeps its own cart section,
             # so items from other restaurants are never removed here.
@@ -253,7 +273,7 @@ def _cart_rows(user_id: str, restaurant_id: Optional[str] = None) -> list[dict]:
     sql = """
         SELECT c.id as cart_item_id, c.quantity,
                d.id as dish_id, d.name as dish_name, d.price, d.prep_minutes,
-               d.veg_type, d.allergens,
+               d.veg_type, d.jain_friendly, d.allergens,
                r.id as restaurant_id, r.name as restaurant_name, r.lat as rest_lat, r.lng as rest_lng
         FROM cart_items c
         JOIN dishes d ON c.dish_id = d.id
@@ -307,6 +327,7 @@ def _build_carts(user: dict, rows: list[dict]) -> list[dict]:
                 "quantity": r["quantity"],
                 "total": item_total,
                 "veg_type": r["veg_type"],
+                "jain_friendly": r["jain_friendly"],
                 "allergens": r["allergens"],
             })
         delivery_fee = 30
