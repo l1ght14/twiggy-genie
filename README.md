@@ -258,12 +258,13 @@ _See `evals/eval_report.json` for the current numbers (success rate, violations,
 ### Unit / integration tests
 
 ```bash
-backend\.venv\Scripts\python.exe -m pytest tests\test_guardrails.py tests\test_commerce.py -q
+backend\.venv\Scripts\python.exe -m pytest tests\test_guardrails.py tests\test_commerce.py tests\test_agent_helpers.py -q
 backend\.venv\Scripts\python.exe -m pytest tests\test_agent.py -q     # needs a live DB + LLM keys
 ```
 
 - `tests/test_guardrails.py` — pure-Python rule tests (diet/allergen normalization, high-value, injection sanitizer).
 - `tests/test_commerce.py` — cart/order flow tests against the database (multi-cart isolation, preview/confirm, duplicate confirmation, cancel rules).
+- `tests/test_agent_helpers.py` — pure tests for the agent's retry classifier, large-quantity detector, and >₹2,000 warning safety net.
 - `tests/test_agent.py` — agent-level checks (slower; uses live LLM calls and an isolated eval user).
 
 ### Live smoke test (`scripts/smoke.py`)
