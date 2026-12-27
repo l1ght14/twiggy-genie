@@ -266,6 +266,17 @@ backend\.venv\Scripts\python.exe -m pytest tests\test_agent.py -q     # needs a 
 - `tests/test_commerce.py` — cart/order flow tests against the database (multi-cart isolation, preview/confirm, duplicate confirmation, cancel rules).
 - `tests/test_agent.py` — agent-level checks (slower; uses live LLM calls and an isolated eval user).
 
+### Live smoke test (`scripts/smoke.py`)
+
+One script that checks a running instance end-to-end — health + UI, eval token, signup/login/401s, two-restaurant cart lifecycle, preview rules, place/replay/cross-user isolation, track/cancel, `/mcp` + `/mcp/` auth and tool list, MCP↔REST cart consistency, and (with `--chat`) one live chat turn:
+
+```bash
+backend\.venv\Scripts\python.exe scripts\smoke.py http://127.0.0.1:8000
+backend\.venv\Scripts\python.exe scripts\smoke.py <LIVE_URL> --chat
+```
+
+Exits non-zero if any check fails. It only creates throwaway test users/orders, so it is safe to run against production.
+
 ---
 
 ## Deployment (Render, one service)
@@ -322,6 +333,8 @@ evals/
   eval_report.json  latest full run output
 tests/
   test_guardrails.py, test_commerce.py, test_agent.py
+scripts/
+  smoke.py          live end-to-end smoke test (REST + MCP + optional chat) against any base URL
 Dockerfile, .dockerignore, render.yaml, .env.example
 ```
 
