@@ -376,7 +376,20 @@ def _is_retryable_llm_error(exc: Exception) -> bool:
     # treat that as a reason to advance to the next model/provider.
     if "badrequest" in name or "not supported" in msg:
         return True
-    return any(s in msg for s in ("getaddrinfo", "connection error", "timed out", "temporarily unavailable"))
+    # Provider-side transient errors (503 overloaded, 500/502/504, service unavailable).
+    if "internalserver" in name or any(code in msg for code in (" 500", " 502", " 503", " 504")):
+        return True
+    return any(
+        s in msg
+        for s in (
+            "getaddrinfo",
+            "connection error",
+            "timed out",
+            "temporarily unavailable",
+            "service unavailable",
+            "overloaded",
+        )
+    )
 
 
 def call_llm_with_fallback(messages: list):

@@ -16,6 +16,8 @@ def test_retryable_llm_errors():
     assert _is_retryable_llm_error(RuntimeError("getaddrinfo failed"))
     assert _is_retryable_llm_error(RuntimeError("429 rate_limit exceeded"))
     assert _is_retryable_llm_error(RuntimeError("Error code: 404"))
+    assert _is_retryable_llm_error(RuntimeError("Error code: 503"))
+    assert _is_retryable_llm_error(RuntimeError("'tool calling' is not supported with this model"))
     assert not _is_retryable_llm_error(ValueError("invalid api key"))
 
 
