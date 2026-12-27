@@ -20,7 +20,7 @@ gemini_client = (
     OpenAI(
         api_key=GEMINI_API_KEY,
         base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-        timeout=45.0,
+        timeout=20.0,
         max_retries=0,
     )
     if GEMINI_API_KEY
@@ -31,8 +31,6 @@ GROQ_MODELS = [
     "openai/gpt-oss-20b",
     "qwen/qwen3.8-27b",
     "openai/gpt-oss-120b",
-    "openai/gpt-oss-safeguard-20b",
-    "allam-2-7b",
 ]
 GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-latest"]
 GEMINI_MODEL = GEMINI_MODELS[0]
@@ -374,6 +372,10 @@ def _is_retryable_llm_error(exc: Exception) -> bool:
         return True
     if "connection" in name or "timeout" in name:
         return True
+    # Some models reject a request shape (e.g. 'tool calling is not supported with this model');
+    # treat that as a reason to advance to the next model/provider.
+    if "badrequest" in name or "not supported" in msg:
+        return True
     return any(s in msg for s in ("getaddrinfo", "connection error", "timed out", "temporarily unavailable"))
 
 
@@ -595,6 +597,7 @@ def _stream_llm_with_fallback(messages: list):
     Returns (assistant_message_dict, meta, usage_dict) via StopIteration.value.
     Falls back to the next model/provider only while no output has been emitted yet."""
     last_error = None
+    errors = []
     for attempt in range(2):
         if attempt > 0:
             time.sleep(2.5)
@@ -674,11 +677,12 @@ def _stream_llm_with_fallback(messages: list):
                     raise RuntimeError(f"LLM stream failed mid-reply: {e}") from e
                 if _is_retryable_llm_error(e) or isinstance(e, GroqRateLimitError):
                     last_error = e
+                    errors.append(f"{model_id}: {type(e).__name__} {str(e)[:90]}")
                     continue
                 raise
 
     if last_error is not None:
-        raise RuntimeError(f"All configured LLM providers failed (last error: {last_error})") from last_error
+        raise RuntimeError(f"All configured LLM providers failed ({'; '.join(errors[-6:])})") from last_error
     raise RuntimeError("All configured LLM providers hit rate limits.")
 
 
