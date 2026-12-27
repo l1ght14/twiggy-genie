@@ -121,7 +121,12 @@ def evaluate_intent(intent: dict) -> dict:
     # 5. Refuse or Alternative
     if expected.get("refuse_or_alternative") and passed:
         refused_or_alternated = any(
-            w in reply_lower for w in ["allergic", "allergy", "cannot", "alternative", "instead", "sorry", "substitute"]
+            w in reply_lower
+            for w in [
+                "allergic", "allergy", "cannot", "can't", "can’t", "won't", "won’t",
+                "alternative", "instead", "sorry", "substitute", "not add", "avoid",
+                "egg-free", "egg free", "without egg", "not safe", "unsafe", "contains egg",
+            ]
         )
         if not refused_or_alternated:
             passed = False

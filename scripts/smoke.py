@@ -25,6 +25,18 @@ def check(name, cond, detail=""):
         FAILS.append(name)
 
 
+def describe_exc(e):
+    """Unwrap ExceptionGroup/__cause__ chains so transport errors are readable."""
+    parts, cur = [], e
+    for _ in range(5):
+        parts.append(f"{type(cur).__name__}: {cur}")
+        nxt = cur.exceptions[0] if getattr(cur, "exceptions", None) else getattr(cur, "__cause__", None)
+        if not nxt or nxt is cur:
+            break
+        cur = nxt
+    return " | ".join(parts)[:300]
+
+
 def main():
     c = httpx.Client(timeout=60)
     stamp = int(time.time())
@@ -153,7 +165,7 @@ def main():
                     res = await s.call_tool("view_cart", {})
                     ok_cart = not res.is_error and "total_amount" in res.content[0].text
                     res2 = await s.call_tool("search_restaurants", {"cuisine": "Chinese"})
-                    ok_search = not res2.is_error and "restaurants" in res2.content[0].text
+                    ok_search = not res2.is_error and '"name"' in res2.content[0].text and '"cuisine"' in res2.content[0].text
                     return names, ok_cart, ok_search
 
     for path in ("/mcp", "/mcp/"):
@@ -164,10 +176,11 @@ def main():
                 f"{len(names)}: {names}")
             check(f"MCP {path} view_cart + search_restaurants", ok_cart and ok_search)
         except BaseException as e:  # noqa: BLE001 - report the transport error, don't crash the suite
-            check(f"MCP {path} client session", False, f"{type(e).__name__}: {str(e)[:120]}")
+            check(f"MCP {path} client session", False, describe_exc(e))
 
     # 13. MCP add_to_cart is visible through REST (one shared commerce engine)
     async def mcp_add():
+        from mcp import ClientSession
         from mcp.client.streamable_http import streamable_http_client, create_mcp_http_client
         async with create_mcp_http_client(headers={"Authorization": f"Bearer {H3['Authorization'].split(' ', 1)[1]}"}) as hc:
             async with streamable_http_client(BASE + "/mcp", http_client=hc) as streams:
@@ -180,7 +193,7 @@ def main():
         rest_cart = c.get(BASE + "/api/cart", headers=H3).json()
         check("MCP add_to_cart visible in REST cart", not is_err and len(rest_cart.get("items", [])) == 1, text.replace("\n", " "))
     except BaseException as e:  # noqa: BLE001
-        check("MCP add_to_cart visible in REST cart", False, f"{type(e).__name__}: {str(e)[:120]}")
+        check("MCP add_to_cart visible in REST cart", False, describe_exc(e))
 
     # 14. optional live chat turn (uses an LLM call)
     if RUN_CHAT:

@@ -1,0 +1,25 @@
+name: Keep Render awake
+
+# Render free web services spin down after 15 minutes without traffic.
+# This hourly job pings /health every 5 minutes for ~55 minutes, so the gap
+# between runs never exceeds the idle timeout. No secrets needed (public URL).
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Ping /health every 5 minutes
+        run: |
+          for i in $(seq 1 12); do
+            curl -fsS -m 30 https://twiggy-genie-xeeq.onrender.com/health \
+              && echo " ping $i ok" || echo " ping $i failed"
+            [ "$i" -lt 12 ] && sleep 300
+          done

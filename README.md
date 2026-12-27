@@ -2,8 +2,8 @@
 
 **Twiggy Genie** is an AI food-ordering concierge for Twiggy: chat in plain language (or Hinglish-adjacent requests like "order something spicy under ₹300"), and a tool-calling agent searches restaurants, respects your diet and allergens in hard code, builds per-restaurant carts, previews the bill, and places an order only after you confirm. The same 8 commerce tools are exposed both as an **MCP server** and as the agent's tool layer, so Claude/Cursor/any MCP client can drive the exact same cart and orders.
 
-**Live app:** `<LIVE_URL>`
-**MCP endpoint:** `<LIVE_URL>/mcp` (or `/mcp/`) with `Authorization: Bearer <token>`
+**Live app:** `https://twiggy-genie-xeeq.onrender.com`
+**MCP endpoint:** `https://twiggy-genie-xeeq.onrender.com/mcp` (or `/mcp/`) with `Authorization: Bearer <token>`
 **Stack:** FastAPI · Neon Postgres · Groq (fallback Google Gemini) · MCP (streamable HTTP) · React 18 + Vite 6 + Tailwind CSS 4
 
 > Built for **India AI Open — Round 2, AI Engineer (Build)**. Requirement-by-requirement mapping is below; deep technical notes and a file-by-file walkthrough live in [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -69,7 +69,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for flows, data model, per-function walkt
 
 ## Try it on the live link
 
-1. Open `<LIVE_URL>` and sign up (name, city, address, diet, allergens, budget) or log in.
+1. Open `https://twiggy-genie-xeeq.onrender.com` and sign up (name, city, address, diet, allergens, budget) or log in.
 2. In chat, try:
    - `Order something spicy under ₹300` → watch the **Tool Calls** drawer (G1).
    - `Something nice` → agent should ask one clarifying question instead of guessing.
@@ -78,7 +78,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for flows, data model, per-function walkt
    - `Clear my cart` / `Make it two` → agent calls `clear_cart` / `update_cart_item`.
 3. Add dishes from **two different restaurants** (chat or Browse tab). The Live Cart tab shows a restaurant switcher; preview/order one restaurant at a time. The other restaurant's cart remains.
 4. Preview an order → you get a `confirmation_id` (valid 10 min, single-use) → Place Order → tracker advances over ~5 minutes; cancel is allowed only while `Placed` or `Accepted`.
-5. MCP: mint a token with `POST /api/eval/token`, then call `<LIVE_URL>/mcp` with `Authorization: Bearer <token>` (example below).
+5. MCP: mint a token with `POST /api/eval/token`, then call `https://twiggy-genie-xeeq.onrender.com/mcp` with `Authorization: Bearer <token>` (example below).
 
 > Render free instances sleep after inactivity; the first request after a sleep can take ~30–60 s. The keep-alive ping described under Deployment prevents this during judging.
 
@@ -185,7 +185,7 @@ curl -s -X POST $BASE/api/order/place -H "$AUTH" -H 'Content-Type: application/j
 
 ## MCP server
 
-- **URL:** `<LIVE_URL>/mcp` (both `/mcp` and `/mcp/` work; a small ASGI normalizer rewrites the no-slash path so MCP clients don't get a 307 on POST).
+- **URL:** `https://twiggy-genie-xeeq.onrender.com/mcp` (both `/mcp` and `/mcp/` work; a small ASGI normalizer rewrites the no-slash path so MCP clients don't get a 307 on POST).
 - **Transport:** Streamable HTTP, stateless, JSON responses.
 - **Auth:** every request needs `Authorization: Bearer <token>` (the same JWT from login or `/api/eval/token`). Missing/invalid token → `401 {"error": "Unauthorized: valid Bearer token required"}`. `MCPAuthWrapper` resolves the user and stores it in a `ContextVar` for the duration of the request; tools read it via `get_active_user()`.
 - **Tools (8):** `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. Each returns JSON text; all call `commerce.py` directly, so carts/orders are shared with REST and chat. `preview_order` accepts optional `restaurant_id` for multi-cart.
@@ -215,7 +215,7 @@ async def main():
 asyncio.run(main())
 ```
 
-MCP clients that take a URL + headers (Claude, Cursor, MCP Inspector, etc.) can point at `<LIVE_URL>/mcp` with `Authorization: Bearer <token>` set as a request header. Note: the agent exposes two extra chat-only tools (`update_cart_item`, `clear_cart`) that are intentionally not part of the 8-tool MCP contract.
+MCP clients that take a URL + headers (Claude, Cursor, MCP Inspector, etc.) can point at `https://twiggy-genie-xeeq.onrender.com/mcp` with `Authorization: Bearer <token>` set as a request header. Note: the agent exposes two extra chat-only tools (`update_cart_item`, `clear_cart`) that are intentionally not part of the 8-tool MCP contract.
 
 ---
 
@@ -272,7 +272,7 @@ One script that checks a running instance end-to-end — health + UI, eval token
 
 ```bash
 backend\.venv\Scripts\python.exe scripts\smoke.py http://127.0.0.1:8000
-backend\.venv\Scripts\python.exe scripts\smoke.py <LIVE_URL> --chat
+backend\.venv\Scripts\python.exe scripts\smoke.py https://twiggy-genie-xeeq.onrender.com --chat
 ```
 
 Exits non-zero if any check fails. It only creates throwaway test users/orders, so it is safe to run against production.
@@ -292,12 +292,13 @@ Deploy steps (first time):
 1. Push the repo to GitHub (already at `l1ght14/twiggy-genie`, public).
 2. Render Dashboard → **New + → Blueprint** → connect the repo → select the `render.yaml` blueprint → enter `DATABASE_URL`, `GROQ_API_KEY`, `GEMINI_API_KEY` (same values as `backend/.env`; `JWT_SECRET` is generated) → Apply.
 3. Wait for the image build, open the service URL, and check `GET /health` → `{"status":"ok"}`.
-4. Set the live URL in this README (top and in the Try-it section).
+4. Live at **https://twiggy-genie-xeeq.onrender.com**; every push to `main` auto-deploys.
 
 Keep-alive until 31 Jan:
 
-- Render free web services sleep after 15 minutes idle. Add a free **UptimeRobot** (or cron-job.org / similar) HTTP monitor on `GET <LIVE_URL>/health` every **5 minutes** — this keeps the instance awake so judges see no cold start.
-- Note: Render's free plan includes 750 instance hours per calendar month. One always-on service uses ~720–744 h/month; if hours run out before 31 Jan, lengthen the ping interval briefly (or let it sleep overnight) so hours last. No database state is stored on Render's ephemeral disk — everything lives in Neon.
+- Render free web services sleep after 15 minutes idle. `.github/workflows/keepalive.yml` runs hourly and pings `GET https://twiggy-genie-xeeq.onrender.com/health` every 5 minutes for 55 minutes, so the service stays awake with no setup.
+- Optional stronger guarantee: add a free **UptimeRobot** (or cron-job.org) HTTP monitor on `GET https://twiggy-genie-xeeq.onrender.com/health` every **5 minutes**.
+- Note: Render's free plan includes 750 instance hours per calendar month. One always-on service uses ~720–744 h/month, so avoid running other free services in the same account; if hours run low in a month, let it sleep overnight. No database state is stored on Render's ephemeral disk — everything lives in Neon.
 
 ---
 
