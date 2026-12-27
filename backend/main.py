@@ -333,9 +333,14 @@ def chat_stream_endpoint(req: ChatRequest, user: dict = Depends(auth.require_use
             ):
                 yield _sse(event)
         except RuntimeError:
+            try:
+                cart_now = commerce.view_cart(user)
+            except Exception:
+                cart_now = None
             yield _sse({
                 "type": "error",
-                "error": "Our AI provider is temporarily rate-limited. Please retry in a few minutes.",
+                "error": "Our AI provider is temporarily busy or rate-limited. Please retry in a few seconds.",
+                "cart": cart_now,
             })
         except Exception:
             yield _sse({"type": "error", "error": "The assistant could not finish that reply. Please try again."})

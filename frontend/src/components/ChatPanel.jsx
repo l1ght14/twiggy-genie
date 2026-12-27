@@ -172,6 +172,7 @@ export default function ChatPanel({ user, onCartUpdate, liveOrder }) {
               content: `Sorry, I could not complete that. ${ev.error}`,
               streaming: false,
             });
+            if (ev.cart) onCartUpdate(ev.cart);
             toast(ev.error, 'error');
           }
         },

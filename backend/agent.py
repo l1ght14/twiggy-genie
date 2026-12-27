@@ -2,6 +2,7 @@ import copy
 import json
 import os
 import re
+import time
 from typing import List, Dict, Any, Tuple
 from groq import Groq, RateLimitError as GroqRateLimitError
 from openai import OpenAI
@@ -14,18 +15,27 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 if not GROQ_API_KEY and not GEMINI_API_KEY:
     raise RuntimeError("At least one of GROQ_API_KEY or GEMINI_API_KEY is required in backend/.env")
 
-groq_client = Groq(api_key=GROQ_API_KEY) if GROQ_API_KEY else None
+groq_client = Groq(api_key=GROQ_API_KEY, timeout=45.0, max_retries=0) if GROQ_API_KEY else None
 gemini_client = (
     OpenAI(
         api_key=GEMINI_API_KEY,
         base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        timeout=45.0,
+        max_retries=0,
     )
     if GEMINI_API_KEY
     else None
 )
 
-GROQ_MODELS = ["openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
-GEMINI_MODEL = "gemini-3.5-flash-lite"
+GROQ_MODELS = [
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-safeguard-20b",
+    "allam-2-7b",
+]
+GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-latest"]
+GEMINI_MODEL = GEMINI_MODELS[0]
 
 # The 8 exact tools matching the MCP server contract
 TOOLS_SCHEMA = [
@@ -369,41 +379,47 @@ def _is_retryable_llm_error(exc: Exception) -> bool:
 
 def call_llm_with_fallback(messages: list):
     last_error = None
-    # 1. Try available Groq models first
-    if groq_client:
-        for model_id in GROQ_MODELS:
-            try:
-                resp = groq_client.chat.completions.create(
-                    model=model_id,
-                    messages=messages,
-                    tools=TOOLS_SCHEMA,
-                    tool_choice="auto",
-                    temperature=0.2,
-                )
-                return resp, {"provider": "groq", "model": model_id}
-            except GroqRateLimitError:
-                continue
-            except Exception as e:
-                if _is_retryable_llm_error(e):
-                    last_error = e
+    # Two passes: free-tier limits are often per-minute, so one short pause and retry
+    # can recover a request that would otherwise fail when the first models are used up.
+    for attempt in range(2):
+        if attempt > 0:
+            time.sleep(2.5)
+        # 1. Try available Groq models first
+        if groq_client:
+            for model_id in GROQ_MODELS:
+                try:
+                    resp = groq_client.chat.completions.create(
+                        model=model_id,
+                        messages=messages,
+                        tools=TOOLS_SCHEMA,
+                        tool_choice="auto",
+                        temperature=0.2,
+                    )
+                    return resp, {"provider": "groq", "model": model_id}
+                except GroqRateLimitError:
                     continue
-                raise
+                except Exception as e:
+                    if _is_retryable_llm_error(e):
+                        last_error = e
+                        continue
+                    raise
 
-    # 2. Automatic fallback to Google Gemini
-    if gemini_client:
-        try:
-            resp = gemini_client.chat.completions.create(
-                model=GEMINI_MODEL,
-                messages=messages,
-                tools=_gemini_safe_tools(TOOLS_SCHEMA),
-                tool_choice="auto",
-                temperature=0.2,
-            )
-            return resp, {"provider": "gemini", "model": GEMINI_MODEL}
-        except Exception as e:
-            last_error = e
-            if not _is_retryable_llm_error(e):
-                raise
+        # 2. Automatic fallback to Google Gemini
+        if gemini_client:
+            for model_id in GEMINI_MODELS:
+                try:
+                    resp = gemini_client.chat.completions.create(
+                        model=model_id,
+                        messages=messages,
+                        tools=_gemini_safe_tools(TOOLS_SCHEMA),
+                        tool_choice="auto",
+                        temperature=0.2,
+                    )
+                    return resp, {"provider": "gemini", "model": model_id}
+                except Exception as e:
+                    last_error = e
+                    if not _is_retryable_llm_error(e):
+                        raise
 
     if last_error is not None:
         raise RuntimeError(f"All configured LLM providers failed (last error: {last_error})") from last_error
@@ -570,7 +586,8 @@ def _stream_completion_candidates():
         for model_id in GROQ_MODELS:
             yield groq_client, model_id, True, {"provider": "groq", "model": model_id}
     if gemini_client:
-        yield gemini_client, GEMINI_MODEL, False, {"provider": "gemini", "model": GEMINI_MODEL}
+        for model_id in GEMINI_MODELS:
+            yield gemini_client, model_id, False, {"provider": "gemini", "model": model_id}
 
 
 def _stream_llm_with_fallback(messages: list):
@@ -578,84 +595,87 @@ def _stream_llm_with_fallback(messages: list):
     Returns (assistant_message_dict, meta, usage_dict) via StopIteration.value.
     Falls back to the next model/provider only while no output has been emitted yet."""
     last_error = None
-    for client, model_id, is_groq, meta in _stream_completion_candidates():
-        emitted = False
-        try:
-            kwargs = dict(
-                model=model_id,
-                messages=messages,
-                tools=TOOLS_SCHEMA if is_groq else _gemini_safe_tools(TOOLS_SCHEMA),
-                tool_choice="auto",
-                temperature=0.2,
-                stream=True,
-            )
-            stream = client.chat.completions.create(**kwargs)
-            content_parts = []
-            tool_calls: Dict[int, Dict[str, str]] = {}
-            usage_obj = None
-            for chunk in stream:
-                u = getattr(chunk, "usage", None)
-                if u:
-                    usage_obj = u
-                choices = getattr(chunk, "choices", None) or []
-                if not choices:
-                    continue
-                delta = choices[0].delta
-                if delta is None:
-                    continue
-                text = getattr(delta, "content", None)
-                if text:
-                    content_parts.append(text)
-                    emitted = True
-                    yield {"type": "token", "text": text}
-                tc_deltas = getattr(delta, "tool_calls", None)
-                if tc_deltas:
-                    emitted = True
-                    for tc in tc_deltas:
-                        idx = tc.index if tc.index is not None else 0
-                        entry = tool_calls.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-                        if tc.id:
-                            entry["id"] = tc.id
-                        fn = getattr(tc, "function", None)
-                        if fn:
-                            if fn.name:
-                                entry["name"] += fn.name
-                            if fn.arguments:
-                                entry["arguments"] += fn.arguments
+    for attempt in range(2):
+        if attempt > 0:
+            time.sleep(2.5)
+        for client, model_id, is_groq, meta in _stream_completion_candidates():
+            emitted = False
+            try:
+                kwargs = dict(
+                    model=model_id,
+                    messages=messages,
+                    tools=TOOLS_SCHEMA if is_groq else _gemini_safe_tools(TOOLS_SCHEMA),
+                    tool_choice="auto",
+                    temperature=0.2,
+                    stream=True,
+                )
+                stream = client.chat.completions.create(**kwargs)
+                content_parts = []
+                tool_calls: Dict[int, Dict[str, str]] = {}
+                usage_obj = None
+                for chunk in stream:
+                    u = getattr(chunk, "usage", None)
+                    if u:
+                        usage_obj = u
+                    choices = getattr(chunk, "choices", None) or []
+                    if not choices:
+                        continue
+                    delta = choices[0].delta
+                    if delta is None:
+                        continue
+                    text = getattr(delta, "content", None)
+                    if text:
+                        content_parts.append(text)
+                        emitted = True
+                        yield {"type": "token", "text": text}
+                    tc_deltas = getattr(delta, "tool_calls", None)
+                    if tc_deltas:
+                        emitted = True
+                        for tc in tc_deltas:
+                            idx = tc.index if tc.index is not None else 0
+                            entry = tool_calls.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                            if tc.id:
+                                entry["id"] = tc.id
+                            fn = getattr(tc, "function", None)
+                            if fn:
+                                if fn.name:
+                                    entry["name"] += fn.name
+                                if fn.arguments:
+                                    entry["arguments"] += fn.arguments
 
-            content = "".join(content_parts)
-            msg = {"role": "assistant", "content": content or None}
-            if tool_calls:
-                msg["tool_calls"] = [
-                    {
-                        "id": entry["id"] or f"call_{i}",
-                        "type": "function",
-                        "function": {"name": entry["name"], "arguments": entry["arguments"] or "{}"},
+                content = "".join(content_parts)
+                msg = {"role": "assistant", "content": content or None}
+                if tool_calls:
+                    msg["tool_calls"] = [
+                        {
+                            "id": entry["id"] or f"call_{i}",
+                            "type": "function",
+                            "function": {"name": entry["name"], "arguments": entry["arguments"] or "{}"},
+                        }
+                        for i, entry in sorted(tool_calls.items())
+                    ]
+                if usage_obj is not None:
+                    usage = {
+                        "prompt_tokens": getattr(usage_obj, "prompt_tokens", 0) or 0,
+                        "completion_tokens": getattr(usage_obj, "completion_tokens", 0) or 0,
+                        "total_tokens": getattr(usage_obj, "total_tokens", 0) or 0,
                     }
-                    for i, entry in sorted(tool_calls.items())
-                ]
-            if usage_obj is not None:
-                usage = {
-                    "prompt_tokens": getattr(usage_obj, "prompt_tokens", 0) or 0,
-                    "completion_tokens": getattr(usage_obj, "completion_tokens", 0) or 0,
-                    "total_tokens": getattr(usage_obj, "total_tokens", 0) or 0,
-                }
-            else:
-                prompt_tokens = max(1, len(json.dumps(messages, default=str)) // 4)
-                completion_tokens = max(1, len(json.dumps(msg, default=str)) // 4)
-                usage = {
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "total_tokens": prompt_tokens + completion_tokens,
-                }
-            return msg, meta, usage
-        except Exception as e:
-            if emitted:
-                raise RuntimeError(f"LLM stream failed mid-reply: {e}") from e
-            if _is_retryable_llm_error(e) or isinstance(e, GroqRateLimitError):
-                last_error = e
-                continue
-            raise
+                else:
+                    prompt_tokens = max(1, len(json.dumps(messages, default=str)) // 4)
+                    completion_tokens = max(1, len(json.dumps(msg, default=str)) // 4)
+                    usage = {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                        "total_tokens": prompt_tokens + completion_tokens,
+                    }
+                return msg, meta, usage
+            except Exception as e:
+                if emitted:
+                    raise RuntimeError(f"LLM stream failed mid-reply: {e}") from e
+                if _is_retryable_llm_error(e) or isinstance(e, GroqRateLimitError):
+                    last_error = e
+                    continue
+                raise
 
     if last_error is not None:
         raise RuntimeError(f"All configured LLM providers failed (last error: {last_error})") from last_error
