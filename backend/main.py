@@ -9,14 +9,20 @@ from pydantic import BaseModel
 import auth
 import commerce
 from db import init_db
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp_server import mcp, current_mcp_user
 from agent import run_agent_turn
 
-# Create the MCP Streamable HTTP ASGI application
+# Create the MCP Streamable HTTP ASGI application.
+# The MCP SDK auto-enables a localhost-only Host allowlist, which rejects a public
+# domain (e.g. *.onrender.com) with 421 Invalid Host header. Auth here is a
+# per-request Bearer token (no cookies/ambient credentials), so DNS-rebinding
+# host/origin checks are unnecessary; Content-Type and body-size limits stay on.
 mcp_app = mcp.streamable_http_app(
     streamable_http_path="/",
     stateless_http=True,
     json_response=True,
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
 )
 
 
