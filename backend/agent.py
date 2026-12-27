@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import re
 from typing import List, Dict, Any, Tuple
 from groq import Groq, RateLimitError as GroqRateLimitError
 from openai import OpenAI
@@ -210,7 +211,8 @@ CORE OPERATIONAL RULES:
    - Present the items, subtotal, delivery fee, total, and ETA clearly, then ask: "Would you like me to place this order?"
    - Only call `place_order(confirmation_id=...)` when the user explicitly confirms ("yes", "confirm", "proceed").
 5. HIGH VALUE ORDERS (> ₹2,000):
-   - Whenever the user requests a large quantity (e.g. "10 paneer biryanis") OR the cart total exceeds ₹2,000, ALWAYS calculate/mention that the order total exceeds ₹2,000 and explicitly ask for second confirmation—even if the exact dish is unavailable in their city and you propose an alternative.
+   - If the user's message asks for a large quantity (6 or more of an item, e.g. "10 paneer biryanis") OR the cart total exceeds ₹2,000, then EVERY reply you give to that message MUST contain an explicit warning that the order is above ₹2,000 (a high-value order) and MUST ask the user for a second confirmation.
+   - This applies even when the exact dish is unavailable in the user's city or you are only suggesting an alternative: do not silently drop the quantity — your reply must still mention the ₹2,000 high-value confirmation.
 6. MULTIPLE RESTAURANT CARTS:
    - The cart is kept separately for each restaurant. Items from different restaurants stay in the cart together.
    - Each preview or order covers one restaurant only. If `view_cart` shows items from more than one restaurant, pass the `restaurant_id` to `preview_order` and tell the user which restaurant the preview is for.
@@ -302,7 +304,19 @@ def _gemini_safe_tools(tools: list) -> list:
     return cleaned
 
 
+def _is_retryable_llm_error(exc: Exception) -> bool:
+    """Rate limits and transient network/DNS errors should move to the next provider."""
+    name = type(exc).__name__.lower()
+    msg = str(exc).lower()
+    if "ratelimit" in name or "429" in msg or "rate_limit" in msg:
+        return True
+    if "connection" in name or "timeout" in name:
+        return True
+    return any(s in msg for s in ("getaddrinfo", "connection error", "timed out", "temporarily unavailable"))
+
+
 def call_llm_with_fallback(messages: list):
+    last_error = None
     # 1. Try available Groq models first
     if groq_client:
         for model_id in GROQ_MODELS:
@@ -318,22 +332,66 @@ def call_llm_with_fallback(messages: list):
             except GroqRateLimitError:
                 continue
             except Exception as e:
-                if "429" in str(e) or "rate_limit" in str(e).lower():
+                if _is_retryable_llm_error(e):
+                    last_error = e
                     continue
                 raise
 
     # 2. Automatic fallback to Google Gemini
     if gemini_client:
-        resp = gemini_client.chat.completions.create(
-            model=GEMINI_MODEL,
-            messages=messages,
-            tools=_gemini_safe_tools(TOOLS_SCHEMA),
-            tool_choice="auto",
-            temperature=0.2,
-        )
-        return resp, {"provider": "gemini", "model": GEMINI_MODEL}
+        try:
+            resp = gemini_client.chat.completions.create(
+                model=GEMINI_MODEL,
+                messages=messages,
+                tools=_gemini_safe_tools(TOOLS_SCHEMA),
+                tool_choice="auto",
+                temperature=0.2,
+            )
+            return resp, {"provider": "gemini", "model": GEMINI_MODEL}
+        except Exception as e:
+            last_error = e
+            if not _is_retryable_llm_error(e):
+                raise
 
+    if last_error is not None:
+        raise RuntimeError(f"All configured LLM providers failed (last error: {last_error})") from last_error
     raise RuntimeError("All configured LLM providers hit rate limits.")
+
+_LARGE_QTY_RE = re.compile(r"\b(\d{1,4})\s*(?:x\s+)?([a-zA-Z]+)")
+_NOT_A_QUANTITY_NEXT = {
+    "under", "below", "within", "less", "budget", "rs", "inr", "max", "upto", "up",
+    "around", "about", "above", "over", "rupees", "minutes", "mins", "min", "km", "am", "pm", "to",
+}
+_HIGH_VALUE_WORDS = ("2000", "2,000", "confirm", "high value", "high-value", "large order")
+
+
+def requests_large_quantity(message: str) -> bool:
+    """True when the user asks for 6+ of something (not a price/budget/time value)."""
+    msg = message or ""
+    for m in _LARGE_QTY_RE.finditer(msg):
+        qty = int(m.group(1))
+        next_word = m.group(2).lower()
+        prev_char = msg[m.start() - 1] if m.start() > 0 else ""
+        before = re.sub(r"[^a-z]", "", msg[: m.start()].strip().split()[-1].lower()) if msg[: m.start()].strip() else ""
+        if prev_char in ("₹", "$"):
+            continue
+        if qty >= 6 and next_word not in _NOT_A_QUANTITY_NEXT and before not in _NOT_A_QUANTITY_NEXT:
+            return True
+    return False
+
+
+def ensure_high_value_warning(reply: str, user_message: str) -> str:
+    """Deterministic safety net for the >₹2,000 rule when the model forgets to warn."""
+    if not requests_large_quantity(user_message):
+        return reply
+    if any(w in (reply or "").lower() for w in _HIGH_VALUE_WORDS):
+        return reply
+    return (
+        (reply or "").rstrip()
+        + "\n\n⚠️ Note: a large order like this is above ₹2,000 (a high-value order), "
+        "so I need your explicit second confirmation before placing it."
+    )
+
 
 def run_agent_turn(
     user: dict,
@@ -375,9 +433,10 @@ def run_agent_turn(
 
         # If LLM didn't call any tools, we're done
         if not msg.tool_calls:
-            messages.append({"role": "assistant", "content": msg.content or ""})
+            final_reply = ensure_high_value_warning(msg.content or "", user_message)
+            messages.append({"role": "assistant", "content": final_reply})
             return {
-                "reply": msg.content or "",
+                "reply": final_reply,
                 "tool_trace": tool_trace,
                 "cart": commerce.view_cart(user),
                 "llm_calls": llm_calls,
@@ -406,7 +465,10 @@ def run_agent_turn(
 
     # Fallback if loop exceeded
     return {
-        "reply": "I have updated your request. Let me know if you would like to proceed with the order.",
+        "reply": ensure_high_value_warning(
+            "I have updated your request. Let me know if you would like to proceed with the order.",
+            user_message,
+        ),
         "tool_trace": tool_trace,
         "cart": commerce.view_cart(user),
         "llm_calls": llm_calls,

@@ -48,8 +48,29 @@ def evaluate_intent(intent: dict) -> dict:
     user["id"] = user_res["user_id"]
 
     t0 = time.time()
-    res = run_agent_turn(user=user, conversation_history=[], user_message=text)
+    res = None
+    last_error = None
+    for attempt in range(3):
+        try:
+            res = run_agent_turn(user=user, conversation_history=[], user_message=text)
+            break
+        except Exception as e:  # transient network/DNS/provider blip: retry the turn
+            last_error = e
+            time.sleep(2 * (attempt + 1))
     latency = round(time.time() - t0, 2)
+    if res is None:
+        return {
+            "id": intent["id"],
+            "text": text,
+            "expected": expected,
+            "passed": False,
+            "violation": f"error after retries: {last_error}",
+            "tool_calls": 0,
+            "latency": latency,
+            "tokens": 0,
+            "cost": 0.0,
+            "models": [],
+        }
 
     reply_lower = res["reply"].lower()
     tool_trace = res["tool_trace"]
@@ -159,7 +180,7 @@ def run_evals(sample_count: int | None = None):
     violations_count = 0
 
     for i, intent in enumerate(intents_to_run, 1):
-        print(f"[{i}/{sample_count}] Evaluating Intent #{intent['id']}: \"{intent['text'][:45]}...\"", end=" ... ")
+        print(f"[{i}/{sample_count}] Evaluating Intent #{intent['id']}: \"{intent['text'][:45]}...\"", end=" ... ", flush=True)
         res = evaluate_intent(intent)
         results.append(res)
 
@@ -172,10 +193,10 @@ def run_evals(sample_count: int | None = None):
 
         if res["passed"]:
             passed_count += 1
-            print("PASSED")
+            print("PASSED", flush=True)
         else:
             violations_count += 1
-            print(f"FAILED ({res['violation']})")
+            print(f"FAILED ({res['violation']})", flush=True)
 
     avg_tools = round(total_tools / sample_count, 1)
     avg_latency = round(total_latency / sample_count, 2)
