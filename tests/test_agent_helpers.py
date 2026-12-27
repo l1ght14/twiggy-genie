@@ -10,6 +10,7 @@ def test_retryable_llm_errors():
     assert _is_retryable_llm_error(TimeoutError("timed out"))
     assert _is_retryable_llm_error(RuntimeError("getaddrinfo failed"))
     assert _is_retryable_llm_error(RuntimeError("429 rate_limit exceeded"))
+    assert _is_retryable_llm_error(RuntimeError("Error code: 404"))
     assert not _is_retryable_llm_error(ValueError("invalid api key"))
 
 

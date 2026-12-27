@@ -25,7 +25,7 @@ gemini_client = (
 )
 
 GROQ_MODELS = ["openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"]
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 # The 8 exact tools matching the MCP server contract
 TOOLS_SCHEMA = [
@@ -309,6 +309,10 @@ def _is_retryable_llm_error(exc: Exception) -> bool:
     name = type(exc).__name__.lower()
     msg = str(exc).lower()
     if "ratelimit" in name or "429" in msg or "rate_limit" in msg:
+        return True
+    # A model can be retired/unavailable (e.g. Gemini 2.5 Flash -> 404 "no longer available
+    # to new users", Groq model_not_found); move on to the next model/provider instead of failing.
+    if "notfound" in name or "404" in msg or "not_found" in msg or "not found" in msg:
         return True
     if "connection" in name or "timeout" in name:
         return True

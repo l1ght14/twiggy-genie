@@ -224,7 +224,7 @@ MCP clients that take a URL + headers (Claude, Cursor, MCP Inspector, etc.) can 
 The agent (`backend/agent.py`) is a tool-calling loop capped at 6 iterations:
 
 1. Builds a system prompt containing the user's normalized profile (diet, allergens, city, budget) and 7 operating rules (diet/allergen safety, ask-vs-act, multi-turn cart edits via real tools, preview → confirm → place, >₹2,000 second confirmation, per-restaurant carts, prompt-injection defense).
-2. Calls Groq models in order (`openai/gpt-oss-20b` → `qwen/qwen3.8-27b` → `openai/gpt-oss-120b`), retrying the next model on 429/rate limit; if all fail, falls back to `gemini-2.5-flash` through Gemini's OpenAI-compatible endpoint (nullable JSON-schema types stripped for Gemini compatibility).
+2. Calls Groq models in order (`openai/gpt-oss-20b` → `qwen/qwen3.8-27b` → `openai/gpt-oss-120b`), retrying the next model on 429/rate limit or model-unavailable (404); if all fail, falls back to `gemini-3.5-flash-lite` through Gemini's OpenAI-compatible endpoint (nullable JSON-schema types stripped for Gemini compatibility).
 3. Executes each tool call against `commerce.py`, records `{tool, args, output, error}` in `tool_trace` (returned to UI), and appends the JSON result as a `tool` message. Search results are trimmed to 5, menu dishes to 8 to keep context small.
 4. Stops when the model returns a final text reply and returns the fresh cart snapshot plus per-call token usage (`llm_calls`).
 
