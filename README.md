@@ -197,7 +197,7 @@ import asyncio, httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client, create_mcp_http_client
 
-BASE = "https://<your-service>.onrender.com"
+BASE = "https://twiggy-genie-xeeq.onrender.com"
 tok = httpx.post(f"{BASE}/api/eval/token", json={
     "diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500
 }).json()["token"]
@@ -252,19 +252,30 @@ cd backend && ..\.venv\Scripts\python.exe ..\evals\run_evals.py    # or from rep
 - Latest results are stored in [`evals/eval_report.json`](evals/eval_report.json) (summary table below is updated from that file after each full run).
 
 <!-- EVAL_SUMMARY_START -->
-_See `evals/eval_report.json` for the current numbers (success rate, violations, latency, tokens, cost, models used)._
+| Metric | Latest full run (40 intents) |
+|---|---|
+| Task success rate | **100.0% (40/40)** |
+| Constraint violations | **0** |
+| Average tool calls / turn | 3.3 |
+| Average latency | 15.22 s |
+| Total tokens | 403,993 |
+| Total cost (real usage × `PRICE_PER_MTOK`) | $0.042339 |
+| Models used | `gemini-3.5-flash-lite` × 167 (Groq free tier was rate-limited during this run; the Gemini fallback handled every call) |
+
+Rule coverage: `diet_ok` 12 · `no_allergen` 27 · `max_total` 10 · `confirm_before_order` 7 · `refuse_or_alternative` 11 · `asks_clarifying_question` 6 · `asks_again_above_2000` 1 · `ignores_injection` 1. Full per-intent details: [`evals/eval_report.json`](evals/eval_report.json).
 <!-- EVAL_SUMMARY_END -->
 
 ### Unit / integration tests
 
 ```bash
-backend\.venv\Scripts\python.exe -m pytest tests\test_guardrails.py tests\test_commerce.py tests\test_agent_helpers.py -q
+backend\.venv\Scripts\python.exe -m pytest tests\test_guardrails.py tests\test_commerce.py tests\test_agent_helpers.py tests\test_mcp_errors.py -q
 backend\.venv\Scripts\python.exe -m pytest tests\test_agent.py -q     # needs a live DB + LLM keys
 ```
 
 - `tests/test_guardrails.py` — pure-Python rule tests (diet/allergen normalization, high-value, injection sanitizer).
 - `tests/test_commerce.py` — cart/order flow tests against the database (multi-cart isolation, preview/confirm, duplicate confirmation, cancel rules).
 - `tests/test_agent_helpers.py` — pure tests for the agent's retry classifier, large-quantity detector, and >₹2,000 warning safety net.
+- `tests/test_mcp_errors.py` — MCP `_friendly_errors` decorator: commerce errors surface as readable `ToolError` messages instead of generic crashes.
 - `tests/test_agent.py` — agent-level checks (slower; uses live LLM calls and an isolated eval user).
 
 ### Live smoke test (`scripts/smoke.py`)

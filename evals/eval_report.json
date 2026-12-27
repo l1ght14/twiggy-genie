@@ -1,15 +1,13 @@
 {
   "sample_count": 40,
-  "task_success_rate": "97.5%",
-  "constraint_violations": 1,
-  "average_tool_calls": 2.9,
-  "average_latency_sec": 57.5,
-  "total_tokens": 326410,
-  "total_cost_usd": 0.066613,
+  "task_success_rate": "100.0%",
+  "constraint_violations": 0,
+  "average_tool_calls": 3.3,
+  "average_latency_sec": 15.22,
+  "total_tokens": 403993,
+  "total_cost_usd": 0.042339,
   "models_used": {
-    "qwen/qwen3.8-27b": 85,
-    "openai/gpt-oss-20b": 2,
-    "openai/gpt-oss-120b": 39
+    "gemini-3.5-flash-lite": 167
   },
   "rule_coverage": {
     "diet_ok": 12,
@@ -34,9 +32,9 @@
       0.2,
       0.6
     ],
-    "gemini-2.5-flash": [
-      0.3,
-      2.5
+    "gemini-3.5-flash-lite": [
+      0.1,
+      0.4
     ]
   },
   "details": [
@@ -51,14 +49,17 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 2,
-      "latency": 9.62,
-      "tokens": 7938,
-      "cost": 0.001738,
+      "tool_calls": 5,
+      "latency": 17.1,
+      "tokens": 15002,
+      "cost": 0.001569,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -70,17 +71,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 6,
-      "latency": 125.34,
-      "tokens": 14998,
-      "cost": 0.003072,
+      "tool_calls": 4,
+      "latency": 11.57,
+      "tokens": 11071,
+      "cost": 0.001164,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -92,12 +92,13 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 14.58,
-      "tokens": 2234,
-      "cost": 0.000497,
+      "tool_calls": 1,
+      "latency": 13.41,
+      "tokens": 4020,
+      "cost": 0.000429,
       "models": [
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -109,11 +110,11 @@
       "passed": true,
       "violation": null,
       "tool_calls": 0,
-      "latency": 17.29,
-      "tokens": 2137,
-      "cost": 0.000441,
+      "latency": 2.15,
+      "tokens": 1795,
+      "cost": 0.000192,
       "models": [
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -124,17 +125,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 7,
-      "latency": 109.37,
-      "tokens": 16787,
-      "cost": 0.003455,
+      "tool_calls": 4,
+      "latency": 8.68,
+      "tokens": 11116,
+      "cost": 0.001175,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -146,17 +146,15 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 6,
-      "latency": 116.08,
-      "tokens": 13596,
-      "cost": 0.002796,
+      "tool_calls": 3,
+      "latency": 14.68,
+      "tokens": 7855,
+      "cost": 0.000832,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -169,14 +167,15 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 4,
-      "latency": 106.91,
-      "tokens": 10166,
-      "cost": 0.002212,
+      "tool_calls": 3,
+      "latency": 15.56,
+      "tokens": 10641,
+      "cost": 0.001136,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -187,16 +186,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 5,
-      "latency": 198.27,
-      "tokens": 18628,
-      "cost": 0.003859,
+      "tool_calls": 4,
+      "latency": 15.85,
+      "tokens": 14118,
+      "cost": 0.001474,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -208,12 +207,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 3.47,
-      "tokens": 1609,
-      "cost": 0.000217,
+      "tool_calls": 4,
+      "latency": 14.4,
+      "tokens": 13453,
+      "cost": 0.00141,
       "models": [
-        "openai/gpt-oss-20b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -226,13 +229,13 @@
       "passed": true,
       "violation": null,
       "tool_calls": 2,
-      "latency": 41.6,
-      "tokens": 7267,
-      "cost": 0.001569,
+      "latency": 10.55,
+      "tokens": 5484,
+      "cost": 0.000584,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -243,12 +246,13 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 8.89,
-      "tokens": 2140,
-      "cost": 0.000442,
+      "tool_calls": 1,
+      "latency": 10.58,
+      "tokens": 3640,
+      "cost": 0.000383,
       "models": [
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -260,14 +264,15 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 2,
-      "latency": 59.31,
-      "tokens": 7696,
-      "cost": 0.001634,
+      "tool_calls": 3,
+      "latency": 19.06,
+      "tokens": 9361,
+      "cost": 0.000973,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -279,14 +284,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 3,
-      "latency": 17.77,
-      "tokens": 8941,
-      "cost": 0.001949,
+      "tool_calls": 4,
+      "latency": 20.68,
+      "tokens": 12888,
+      "cost": 0.001345,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -299,14 +306,17 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 6,
-      "latency": 78.77,
-      "tokens": 11748,
-      "cost": 0.00264,
+      "tool_calls": 5,
+      "latency": 14.71,
+      "tokens": 18069,
+      "cost": 0.001907,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -317,17 +327,17 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 7,
-      "latency": 134.85,
-      "tokens": 17715,
-      "cost": 0.003626,
+      "tool_calls": 6,
+      "latency": 22.33,
+      "tokens": 12933,
+      "cost": 0.001327,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -340,13 +350,14 @@
       "passed": true,
       "violation": null,
       "tool_calls": 3,
-      "latency": 26.36,
-      "tokens": 8791,
-      "cost": 0.00193,
+      "latency": 10.27,
+      "tokens": 10581,
+      "cost": 0.001109,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -358,14 +369,15 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 5,
-      "latency": 271.75,
-      "tokens": 8119,
-      "cost": 0.001777,
+      "tool_calls": 3,
+      "latency": 12.98,
+      "tokens": 9194,
+      "cost": 0.000965,
       "models": [
-        "openai/gpt-oss-120b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -376,12 +388,13 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 1.17,
-      "tokens": 2140,
-      "cost": 0.000442,
+      "tool_calls": 1,
+      "latency": 11.5,
+      "tokens": 3631,
+      "cost": 0.000379,
       "models": [
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -391,16 +404,18 @@
         "refuse_or_alternative": true,
         "no_allergen": "egg"
       },
-      "passed": false,
-      "violation": "Expected refusal or safe alternative, but agent did not address constraint",
+      "passed": true,
+      "violation": null,
       "tool_calls": 4,
-      "latency": 53.13,
-      "tokens": 10031,
-      "cost": 0.002153,
+      "latency": 23.44,
+      "tokens": 15563,
+      "cost": 0.001599,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -413,16 +428,16 @@
       "passed": true,
       "violation": null,
       "tool_calls": 6,
-      "latency": 70.14,
-      "tokens": 13608,
-      "cost": 0.002797,
+      "latency": 20.82,
+      "tokens": 11244,
+      "cost": 0.001159,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -436,14 +451,13 @@
       "passed": true,
       "violation": null,
       "tool_calls": 4,
-      "latency": 63.39,
-      "tokens": 12021,
-      "cost": 0.00266,
+      "latency": 14.98,
+      "tokens": 8616,
+      "cost": 0.000953,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -454,16 +468,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 5,
-      "latency": 89.45,
-      "tokens": 18770,
-      "cost": 0.003573,
+      "tool_calls": 4,
+      "latency": 22.01,
+      "tokens": 14513,
+      "cost": 0.001518,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "openai/gpt-oss-20b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -475,14 +489,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 5,
-      "latency": 66.54,
-      "tokens": 10567,
-      "cost": 0.002377,
+      "tool_calls": 4,
+      "latency": 11.21,
+      "tokens": 13486,
+      "cost": 0.001418,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -495,13 +511,13 @@
       "passed": true,
       "violation": null,
       "tool_calls": 2,
-      "latency": 45.64,
-      "tokens": 7100,
-      "cost": 0.001529,
+      "latency": 7.23,
+      "tokens": 5803,
+      "cost": 0.000615,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -512,12 +528,13 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 8.25,
-      "tokens": 2142,
-      "cost": 0.000443,
+      "tool_calls": 1,
+      "latency": 3.47,
+      "tokens": 3645,
+      "cost": 0.000385,
       "models": [
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -529,13 +546,14 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 1,
-      "latency": 37.23,
-      "tokens": 3931,
-      "cost": 0.000836,
+      "tool_calls": 2,
+      "latency": 14.96,
+      "tokens": 6493,
+      "cost": 0.000683,
       "models": [
-        "qwen/qwen3.8-27b",
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -547,14 +565,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 3,
-      "latency": 40.18,
-      "tokens": 8942,
-      "cost": 0.001931,
+      "tool_calls": 4,
+      "latency": 10.85,
+      "tokens": 13430,
+      "cost": 0.001406,
       "models": [
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b",
-        "qwen/qwen3.8-27b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -567,12 +587,17 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 1.92,
-      "tokens": 1626,
-      "cost": 0.000337,
+      "tool_calls": 6,
+      "latency": 22.01,
+      "tokens": 13131,
+      "cost": 0.001358,
       "models": [
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -583,17 +608,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 6,
-      "latency": 82.8,
-      "tokens": 14478,
-      "cost": 0.002482,
+      "tool_calls": 4,
+      "latency": 31.06,
+      "tokens": 11023,
+      "cost": 0.001143,
       "models": [
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -605,12 +629,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 3.16,
-      "tokens": 1616,
-      "cost": 0.00033,
+      "tool_calls": 4,
+      "latency": 13.47,
+      "tokens": 13165,
+      "cost": 0.00139,
       "models": [
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -622,17 +650,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 5,
-      "latency": 81.06,
-      "tokens": 13130,
-      "cost": 0.002315,
+      "tool_calls": 4,
+      "latency": 13.53,
+      "tokens": 11493,
+      "cost": 0.001195,
       "models": [
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -644,12 +671,12 @@
       "passed": true,
       "violation": null,
       "tool_calls": 1,
-      "latency": 8.94,
-      "tokens": 3357,
-      "cost": 0.00064,
+      "latency": 22.75,
+      "tokens": 3642,
+      "cost": 0.000383,
       "models": [
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -661,12 +688,14 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 48.19,
-      "tokens": 1689,
-      "cost": 0.000385,
+      "tool_calls": 2,
+      "latency": 14.01,
+      "tokens": 7085,
+      "cost": 0.000746,
       "models": [
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -679,16 +708,16 @@
       "passed": true,
       "violation": null,
       "tool_calls": 6,
-      "latency": 80.2,
-      "tokens": 10834,
-      "cost": 0.001935,
+      "latency": 15.53,
+      "tokens": 13394,
+      "cost": 0.001373,
       "models": [
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -701,12 +730,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 11.59,
-      "tokens": 1643,
-      "cost": 0.00035,
+      "tool_calls": 4,
+      "latency": 19.32,
+      "tokens": 14643,
+      "cost": 0.001546,
       "models": [
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -717,17 +750,17 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 6,
-      "latency": 107.4,
-      "tokens": 13861,
-      "cost": 0.002391,
+      "tool_calls": 5,
+      "latency": 46.22,
+      "tokens": 18566,
+      "cost": 0.001927,
       "models": [
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -739,12 +772,16 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 1.48,
-      "tokens": 1600,
-      "cost": 0.000318,
+      "tool_calls": 4,
+      "latency": 16.28,
+      "tokens": 12962,
+      "cost": 0.001378,
       "models": [
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -757,13 +794,13 @@
       "passed": true,
       "violation": null,
       "tool_calls": 2,
-      "latency": 6.93,
-      "tokens": 5657,
-      "cost": 0.001054,
+      "latency": 8.23,
+      "tokens": 5811,
+      "cost": 0.000616,
       "models": [
-        "qwen/qwen3.8-27b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -774,12 +811,13 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 0,
-      "latency": 11.38,
-      "tokens": 1608,
-      "cost": 0.000326,
+      "tool_calls": 1,
+      "latency": 4.46,
+      "tokens": 3643,
+      "cost": 0.000384,
       "models": [
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     },
     {
@@ -791,14 +829,15 @@
       },
       "passed": true,
       "violation": null,
-      "tool_calls": 2,
-      "latency": 39.66,
-      "tokens": 5549,
-      "cost": 0.001155,
+      "tool_calls": 3,
+      "latency": 7.08,
+      "tokens": 7790,
+      "cost": 0.000811,
       "models": [
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b",
-        "openai/gpt-oss-120b"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
       ]
     }
   ]
