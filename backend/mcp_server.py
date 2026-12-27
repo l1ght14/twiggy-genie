@@ -1,10 +1,27 @@
 import json
 from contextvars import ContextVar
+from functools import wraps
 from typing import Optional
+from fastapi import HTTPException
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 import commerce
 
 mcp = MCPServer("Twiggy Genie")
+
+
+def _friendly_errors(fn):
+    """Turn commerce HTTPExceptions/ValueErrors into ToolError so MCP clients see the real reason
+    (e.g. 'Cannot add dish: contains egg allergen') instead of the SDK's generic crash text."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except HTTPException as e:
+            raise ToolError(str(e.detail)) from None
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+    return wrapper
 
 # Stores the authenticated user for the current /mcp HTTP request
 current_mcp_user: ContextVar[Optional[dict]] = ContextVar("current_mcp_user", default=None)
@@ -18,6 +35,7 @@ def get_active_user() -> dict:
 
 
 @mcp.tool()
+@_friendly_errors
 def search_restaurants(
     query: Optional[str] = None,
     cuisine: Optional[str] = None,
@@ -39,6 +57,7 @@ def search_restaurants(
 
 
 @mcp.tool()
+@_friendly_errors
 def get_menu(
     restaurant_id: str,
     veg_only: bool = False,
@@ -58,6 +77,7 @@ def get_menu(
 
 
 @mcp.tool()
+@_friendly_errors
 def add_to_cart(dish_id: str, quantity: int = 1) -> str:
     """Add a dish to cart. Strictly blocked in code if allergen, diet, or closed restaurant rules are violated."""
     user = get_active_user()
@@ -66,6 +86,7 @@ def add_to_cart(dish_id: str, quantity: int = 1) -> str:
 
 
 @mcp.tool()
+@_friendly_errors
 def view_cart() -> str:
     """View items currently in user's cart, subtotal, delivery fee, and ETA."""
     user = get_active_user()
@@ -74,6 +95,7 @@ def view_cart() -> str:
 
 
 @mcp.tool()
+@_friendly_errors
 def preview_order(high_value_confirmed: bool = False, restaurant_id: Optional[str] = None) -> str:
     """Preview the order before checkout. Generates an expiring confirmation_id. If >₹2000, high_value_confirmed must be true. Pass restaurant_id when the cart holds items from more than one restaurant."""
     user = get_active_user()
@@ -86,6 +108,7 @@ def preview_order(high_value_confirmed: bool = False, restaurant_id: Optional[st
 
 
 @mcp.tool()
+@_friendly_errors
 def place_order(confirmation_id: str, high_value_confirmed: bool = False) -> str:
     """Place the order. Requires a valid, unexpired confirmation_id from preview_order."""
     user = get_active_user()
@@ -98,6 +121,7 @@ def place_order(confirmation_id: str, high_value_confirmed: bool = False) -> str
 
 
 @mcp.tool()
+@_friendly_errors
 def track_order(order_id: str) -> str:
     """Track the live status of an order (PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED)."""
     user = get_active_user()
@@ -106,6 +130,7 @@ def track_order(order_id: str) -> str:
 
 
 @mcp.tool()
+@_friendly_errors
 def cancel_order(order_id: str) -> str:
     """Cancel an active order (only allowed if status is PLACED or ACCEPTED)."""
     user = get_active_user()
